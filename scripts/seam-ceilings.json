@@ -584,7 +584,7 @@
       ]
     },
     "treeWalks": {
-      "ceiling": 540,
+      "ceiling": 536,
       "sites": [
         "host/apple/Sources/ExactCollections/Collection.swift: guard let parent = (node as? PlatformView)?.superview else { return nil }",
         "host/apple/Sources/ExactCollections/Collection.swift: parent = current.superview",
@@ -859,9 +859,7 @@
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: if let host = root.superview {",
         "host/apple/Sources/ExactKit/IOS/NodePoolIOS.swift: where destroyed.contains(card.id) && card.container.subviews.contains(where: { $0 is NodeView }) {",
         "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: for child in NodeView.hitOrder(overlay.subviews) where (child as? NodeView)?.placement == nil && (child as? NodeView)?.placementHidden != true {",
-        "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: for child in sv.content?.subviews ?? [] where child is NodeView { addSubview(child) }",
         "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: let chain = sequence(first: holder, next: { $0 === child ? nil : $0.superview })",
-        "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: let children = subviews.filter { $0 is NodeView }",
         "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: let placed = overlay.subviews.compactMap { $0 as? NodeView }.filter { $0.placement != nil || $0.placementHidden }",
         "host/apple/Sources/ExactKit/IOS/NodeViewIOS.swift: return (presenter?.logicalAncestry(of: self) ?? sequence(first: self as UIView, next: \\.superview))",
         "host/apple/Sources/ExactKit/IOS/OwnersIOS.swift: crossed = crossed || parent !== view.superview",
@@ -989,9 +987,7 @@
         "host/apple/Sources/ExactKit/Mac/NodeColorMac.swift: view = at.superview",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: ancestor = presenter?.authoredSuperview(of: view) ?? view.superview",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: for child in NodeView.hitOrder(overlay.subviews) where (child as? NodeView)?.placement == nil && (child as? NodeView)?.placementHidden != true {",
-        "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: for child in sv.documentView?.subviews ?? [] where child is NodeView { (overlay ?? materialContent ?? self).addSubview(child) }",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: guard let overlay, let sup = superview else { return ordinary() }",
-        "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: if kind != \"text\" || superview != nil { wantsLayer = true }",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: if let hit, refusesOwnHit(hit, local: convert(point, from: superview)) { return nil }",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: if overlay == nil, !frame.contains(point), (clipsToBounds || subviews.isEmpty),",
         "host/apple/Sources/ExactKit/Mac/NodeViewMac.swift: let local = convert(point, from: superview)",
