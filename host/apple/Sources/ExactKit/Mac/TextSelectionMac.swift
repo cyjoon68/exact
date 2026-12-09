@@ -148,7 +148,9 @@ package final class TextSelection {
     /// selected is painted again, in the colour that goes with it.
     private var focusObservers: [NSObjectProtocol] = []
     func focusChanged() {
-        for id in painted.keys { presenter?.views[id]?.needsDisplay = true }
+        for id in painted.keys {
+            if let v = presenter?.views[id] { v.labelInk = .uncomputed; v.needsDisplay = true }
+        }
     }
 
     /// Whether anything is selected at all: the cheap question a paragraph
@@ -241,7 +243,7 @@ package final class TextSelection {
         for node in paragraphs {
             let selected = range(node).flatMap { $0.length > 0 ? $0 : nil }
             if let selected { next[node.id] = selected }
-            if selected != painted[node.id] { node.needsDisplay = true }
+            if selected != painted[node.id] { node.labelInk = .uncomputed; node.needsDisplay = true }
         }
         if next != painted { forgetMenuText() }
         painted = next
@@ -270,8 +272,8 @@ package final class TextSelection {
             if let requested, requested.id == node.id, anchor === node, requested.text == node.paragraphText {
                 source = requested.range
             } else if let shaped = next[node.id] {
-                let map = { (offset: Int) in min(node.readerParagraph == nil ? node.sourceOffset(offset) : offset, text.length) }
-                let lo = map(shaped.location), hi = map(NSMaxRange(shaped))
+                let map = { (offset: Int, end: Bool) in min(node.readerParagraph == nil ? node.sourceOffset(offset, end: end) : offset, text.length) }
+                let lo = map(shaped.location, false), hi = map(NSMaxRange(shaped), true)
                 if hi > lo { source = NSRange(location: lo, length: hi - lo) }
             }
             var targets: [(UInt32, NSRange)] = []
@@ -283,7 +285,7 @@ package final class TextSelection {
                 let local = part.length > 0 ? NSRange(location: part.location - extent.location, length: part.length) : NSRange(location: 0, length: 0)
                 guard reported[id] ?? NSRange(location: 0, length: 0) != local else { continue }
                 let lo = node.readerParagraph == nil ? node.shapedOffset(part.location) : part.location
-                let hi = node.readerParagraph == nil ? node.shapedOffset(NSMaxRange(part)) : NSMaxRange(part)
+                let hi = node.readerParagraph == nil ? node.shapedOffset(NSMaxRange(part), end: true) : NSMaxRange(part)
                 let rects: [CGRect]
                 if part.length > 0 {
                     guard let snapshot = rectangles(node, range: NSRange(location: lo, length: hi - lo)) else {
@@ -373,8 +375,8 @@ package final class TextSelection {
         list = nil; logicalAnchor = nil; logicalFocus = nil; allListText = false
         anchor = node; focus = node
         requested = (node.id, node.paragraphText, NSRange(location: selection.start, length: selection.end - selection.start))
-        let shaped = { (offset: Int) in node.readerParagraph == nil ? node.shapedOffset(offset) : offset }
-        let lo = shaped(selection.start), hi = shaped(selection.end)
+        let shaped = { (offset: Int, end: Bool) in node.readerParagraph == nil ? node.shapedOffset(offset, end: end) : offset }
+        let lo = shaped(selection.start, false), hi = shaped(selection.end, true)
         anchorIndex = selection.direction == "backward" ? hi : lo
         focusIndex = selection.direction == "backward" ? lo : hi
         unit = .character; anchorAtomic = false; anchorSpan = (Spot(node, lo), Spot(node, hi)); dragged = hi > lo
@@ -1218,8 +1220,10 @@ package final class TextSelection {
 /// the agent's click.
 extension NodeView: NSServicesMenuRequestor {
     package override func menu(for event: NSEvent) -> NSMenu? {
-        guard isParagraph, let selection = presenter?.selection, !contextMenuAuthored,
-              inlineContextTarget(at: local(event.locationInWindow)) == nil else { return super.menu(for: event) }
+        let passThrough = presenter?.unpreventedContextEvent === event
+        if !passThrough, !Self.keyboardMenuRequest,
+           contextMenuAuthored || inlineContextTarget(at: local(event.locationInWindow)) != nil { return nil }
+        guard isParagraph, let selection = presenter?.selection else { return super.menu(for: event) }
         if !Self.keyboardMenuRequest, event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
            !selection.secondaryClick(self, event: event, answered: {
                // The reader's worker placed the click: its menu opens on the

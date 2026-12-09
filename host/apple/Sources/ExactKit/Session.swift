@@ -334,8 +334,10 @@ public final class ExactSession {
     /// This session's file roots, captured outside a native module callback.
     package var appFileRoots: [String: String] = [:]
     package let rasters = ImageLink.makeLoader?()
+    package let frameHealth = FrameHealthLink.make?() ?? NoFrameHealth()
     #if os(macOS)
     lazy var regions: any ContentRegionHosting = ContentRegionLink.make?(self) ?? NoContentRegions()
+    package weak var frameHealthContainer: NSView? // the developer menu's place for the card (`DevMenu.install`)
     #endif
     package internal(set) var text: TextEngine { get { core.text } set { core.text = newValue } }
     let fieldChrome = FieldChromeCache()
@@ -346,7 +348,7 @@ public final class ExactSession {
     package internal(set) var openedAtStartLocation = false
     var seenNavigationEntries: Set<UInt64>?
     /// When work last ended (`workEnded`), on the `CACurrentMediaTime` clock: a metric's ledger read is no earlier (`ExactLaunch.readLedger`).
-    var workEndedAt = 0.0
+    var workEndedAt = 0.0, activeApply: UInt64? = nil, nextApply: UInt64 = 0
     var pendingLaunchLocations: [String] = []
     package var openPanel: ((_ location: String, _ window: String) -> Void)?
     /// A link’s target window (LLP 1030.004 D1). Settings uses `resume` to reopen at its last location.
@@ -374,7 +376,6 @@ public final class ExactSession {
     package var samplerHeld = false
     /// Where the last recording's trace was saved (`stopTrace`), for the developer menu's Record Frames.
     package var lastRecordedTrace: URL?
-    package let frameHealth = FrameHealth()
     var clockTimer: Timer?
     /// The runner deadline `clockTimer` fires for.
     var clockDue: Double?
@@ -445,7 +446,7 @@ public final class ExactSession {
     // one is in flight, work that would wait behind it on the owner (a
     // frame's tick, a timer, a reply, an intrinsic size, a report) waits on
     // main instead, and runs after the slice lands, in order.
-    private(set) var fillInFlight = false { didSet { releaseWaitingFirings() } }
+    package private(set) var fillInFlight = false { didSet { releaseWaitingFirings() } }
     typealias IdleWork = (views: Int?, work: () -> Void, cancelled: (() -> Void)?, cause: AnyObject?)
     /// Work waiting for a slice or a batch to finish, in request order. A stale slice releases its work next turn.
     var afterFill: [IdleWork] = [], draining = false, idleScheduled = false, outside: [() -> Void] = [], callingOut = false
@@ -468,7 +469,7 @@ public final class ExactSession {
     /// What the owner committed without main waiting.
     enum Published { case fill(UInt32), tick, advance, canvas, notice, reply, covers(AnyObject?) }
     let published = PublishedBatches()
-    var tickInFlight = false { didSet { releaseWaitingFirings() } }
+    package var tickInFlight = false { didSet { releaseWaitingFirings() } }
     var advanceInFlight = false { didSet { releaseWaitingFirings() } }
     private(set) var canvasInFlight = false { didSet { releaseWaitingFirings() } }
     var noticesInFlight = 0 { didSet { releaseWaitingFirings() } }
@@ -507,7 +508,7 @@ public final class ExactSession {
     /// Owner work has published a batch the native hierarchy has yet to apply.
     package var hasStagedBatches: Bool { landing || stage != nil || !pending.isEmpty || hasPublished() }
     // Weak live gesture ownership only; no historical tokens or row registry.
-    private let inputHolds = NSHashTable<SwipeHold>.weakObjects()
+    private let inputHolds = NSHashTable<SwipeHold>(options: [.weakMemory, .objectPointerPersonality])
     weak package var heightInputHold: DragInput?
     weak package var transformInputHold: DragInput?
     func trackInputHold(_ hold: SwipeHold) { inputHolds.add(hold) }
@@ -566,7 +567,7 @@ public final class ExactSession {
         // handles this session decodes and backs at the display's scale (D4).
         presenter.canvas2d.textEngine = { [weak self] in self?.text }
         presenter.canvas2d.assetBytes = { [weak app] in app?.assetBytes($0) }
-        presenter.canvas2d.onReplayEnded = { [weak self] in self?.workEnded() }
+        presenter.canvas2d.onReplayEnded = { [weak self] showed in self?.workEnded(changedScreen: showed) }
         #if canImport(UIKit)
         let scale = presenter.viewport.traitCollection.displayScale
         #else
@@ -579,7 +580,7 @@ public final class ExactSession {
         let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         pressure.setEventHandler { [weak self] in
             guard let self else { return }
-            text.dropCold()
+            text.dropCold(); presenter.dropColdTextRasters()
             // The measurer's shaped text is the owner's to drop (LLP 1072 §8.4).
             if let m = text.measurer { Owner.shared.post { m.dropCold() } }
         }
@@ -622,9 +623,8 @@ public final class ExactSession {
     private func sendFill(_ view: UInt32, _ bytes: Data) {
         guard CoreExports.collectionFeedback != nil else { return } // no list family, no list to fill
         fillInFlight = true
-        runtime.collectionFeedbackAsync(bytes, now: now()) { [weak self] batch in
-            self?.publish(.fill(view), batch)
-        }
+        let preraster = fillTextPreraster(for: view)
+        runtime.collectionFeedbackAsync(bytes, now: now()) { [weak self] batch in preraster?.start(batch); self?.publish(.fill(view), batch) }
     }
 
     /// The owed canvas draws, after this main-queue turn's calls and not
@@ -651,7 +651,7 @@ public final class ExactSession {
         // Re-entry: the running loop lands every slice published meanwhile before its limit, and what comes after
         // lands in a turn of its own (`claimDrain`, below)
         guard !landing else { return false }
-        landing = true
+        cancelDeferredFillLanding(); landing = true
         // A slice, tick or reply the owner published is no part of the covers correction that lands it
         let cause = coversCause; coversCause = nil; defer { coversCause = cause }
         // A reply the slices released (`afterFill`) may have left a deadline
@@ -699,8 +699,8 @@ public final class ExactSession {
         var batch = completion.batch
         if batch.frameWorkTiming != nil { batch.frameWorkTiming?.landed = began }
         let finished = { [unowned self] in
-            if case .tick = next.kind { frameHealth.landed(FrameHealth.tick) } else if case .advance = next.kind { frameHealth.landed(FrameHealth.advance) }
-            frameHealth.chart?.present(); frameHealth.maintain()
+            if case .tick = next.kind { frameHealth.landed(FrameHealthLink.tick, at: CACurrentMediaTime()) } else if case .advance = next.kind { frameHealth.landed(FrameHealthLink.advance, at: CACurrentMediaTime()) }
+            frameHealth.present()
         }
         let landed = { [unowned self] in
             #if DEBUG
@@ -735,7 +735,7 @@ public final class ExactSession {
     static func drainAll() { for weak in live.values { weak.session?.drainForRead() } }
 
     /// Work that every session counts ended: the last SVG picture in flight (`hostOutstanding`).
-    package static func workEndedEverywhere() { for weak in live.values { weak.session?.workEnded() } }
+    package static func workEndedEverywhere(changedScreen: Bool = false) { for weak in live.values { weak.session?.workEnded(changedScreen: changedScreen) } }
 
     private func wire() {
         runtime.topLayer = { [weak self] in self?.presenter.openTopLayer ?? ([], nil, nil) }
@@ -840,8 +840,8 @@ public final class ExactSession {
         presenter.onMessage = { [unowned self] id, value in admit(id) { apply(runtime.message(id, value, now: now())) } }
         presenter.onClipboard = { [unowned self] id, kind, text in admit(id) {
             if kind == 50 { apply(runtime.clipboard(id, kind, text, now: now())) }
-            else { applyInput(runtime.clipboard(id, kind, text, now: now())) }
-        } } // 50: a popover's `toggle`, which an app's command fires too
+            else { applyInput(runtime.clipboard(id, kind, text, now: now()), unlessEmpty: kind == 37) }
+        } } // 37 is `wheel`. 50 is a popover's `toggle`, which an app's command fires too.
         presenter.onDrop = { [unowned self] id, line in deliverDrop(id, line) }
         presenter.onSelectionChange = { [unowned self] id, text, start, end, rects in admit(id) {
             apply(runtime.selectionChange(id, text, start: start, end: end, rects: rects, now: now()))
@@ -1135,7 +1135,7 @@ public final class ExactSession {
     func oweColorsForTests() { colorsOwed = true }
     #endif
 
-    /// Batches that reached `apply` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried: the batch that ends a person's act (`endIfLanded`) carries none, and lands as soon as the act's owner sample is told.
+    /// Batches that reached `applyNow` (`IdleTickTests` read it, and painted popovers keep their measures for one: `PositionArea.MeasureCache`), and the operations they carried.
     private(set) var appliedBatches = 0, appliedOps = 0; package let revealState = SessionRevealState()
     var missingCapabilities: Set<String> = []
 
@@ -1179,11 +1179,11 @@ public final class ExactSession {
         let outermost = !applying
         // After the batch's own accounting below, which a later defer runs first
         defer { if outermost { advanceIfDue(); rasters?.readmitPictures() } }
-        applying = true
+        let applyToken = outermost ? beginApply() : nil; defer { if let applyToken { activeApply = applyToken.saved } }; applying = true
         // What applying it cost, with its transactions, for the next sampled frame (LLP 1079 D3), told to the sampler there was when it began while the session keeps it: a recording the batch starts makes a new one, and one it stops lets a production bake's go.
         let timed = sampler, began = CACurrentMediaTime()
         defer { if let timed, timed === sampler { timed.batch(batch.seq, ms: outermost ? (CACurrentMediaTime() - began) * 1000 : 0) }; reportAlerts(batch); logJournal(batch.journal); relayStore(batch) }
-        defer { if outermost { recordFrameHealthApply(batch, began: began) } }
+        defer { if outermost { frameHealth.recordApply(batch, began: began, session: self) } }
         if batch.facts { app.buildFactsMoved() } // the app's own `setMode` or `setRootFontSize` (LLP 1122 D4)
         if let must = batch.mustFinish { finishHold.moved(must) }; if let held = batch.deliveryHold { app.replacements.setSessionHold(self, held) }
         HostLog.capabilities(self, batch)
@@ -1266,7 +1266,7 @@ public final class ExactSession {
                 }
             }
             ExactLaunch.shared.applied(self, batch, orientationChanged: orientationChanged)
-            workEnded()
+            workEnded(apply: applyToken?.apply)
             if !batch.refused && batch.error == nil { keyboardGeometry.retryPendingCommit(in: self) }
             #if os(macOS)
             regions.flush()
@@ -1491,7 +1491,7 @@ public final class ExactSession {
         colorObserver.map(NotificationCenter.default.removeObserver)
         #endif
         endModuleEvents()
-        cancelStage(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
+        cancelStage(); cancelDeferredFillLanding(); runtime.held = true; presenter.reset(); runtime.held = false; _ = runtime.takeHeldCalls(); viewsEpoch += 1; presenter.showDevStatus(nil); app.refreshDevPills()
         ExactSession.live.removeValue(forKey: runtime.rt); forgetDocuments(); rasters?.shutdown(); sound.shutdown(); midi.shutdown(); webviews.endSession()
         textPressure?.cancel(); textPressure = nil; endAgent(); windowStateDidChange = nil; openPanel = nil; openWindow = nil; storeRefresh.activated = nil; runtime.destroy(); natives.destroyModule(); app.forget(self)
         if settleStore { app.sessionBootSettled() }

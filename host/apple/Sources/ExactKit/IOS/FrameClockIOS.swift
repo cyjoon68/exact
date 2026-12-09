@@ -20,8 +20,8 @@ import UIKit
 package final class FrameClock: NSObject {
     package static let shared = FrameClock()
 
-    /// A correction moves the port before the reveal and the pump read it.
-    package enum Order: Int { case session, offsetDriver, navigationReveal, scroll, heavyLeaves, svgFilter, resizeGrip, stage, nativeResize, keysCover, hoverFollow }
+    /// Aligned fills land first; a correction moves the port before the reveal and the pump read it.
+    package enum Order: Int { case fillAlign, session, offsetDriver, navigationReveal, scroll, heavyLeaves, svgFilter, resizeGrip, stage, nativeResize, keysCover, hoverFollow }
 
     private final class User {
         weak var owner: AnyObject?
@@ -45,7 +45,7 @@ package final class FrameClock: NSObject {
 
     var running: Bool { link.map { !$0.isPaused } ?? false }
     /// Bit `Order.rawValue` of each user asking for frames now
-    var asking: UInt64 { users.values.reduce(0) { $1.owner == nil ? $0 : $0 | 1 << UInt64($1.order.rawValue) } }
+    package var asking: UInt64 { users.values.reduce(0) { $1.owner == nil ? $0 : $0 | 1 << UInt64($1.order.rawValue) } }
     package func wants(_ owner: AnyObject) -> Bool { users[ObjectIdentifier(owner)]?.owner != nil }
 
     /// Main thread only. `owner` takes frames at `rate` until `drop` or its

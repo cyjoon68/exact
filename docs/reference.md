@@ -619,8 +619,18 @@ On the JS target, a commit's trap refusal or trap poisoning lists up to four
 distinct declared action names in entry order, followed by `…` if more entered.
 A development build also prints the journal line to the browser console for a
 trap refusal, the first poisoning, or a binding that starts trapping; release
-builds keep these lines in the journal only. Copying an unmounted virtual row unsets a trapped binding's projected value
-(journaling it without a console alert) and skips a row whose structure traps.
+builds keep these lines in the journal only. Copying an unmounted virtual row
+unsets a trapped binding's projected value (journaling it without a console
+alert) and skips a row whose structure traps.
+
+The wasm target and the macOS, iOS, tvOS, Linux, Windows and Android hosts also
+write a refused commit, the first poisoning and a binding that starts trapping
+to the browser console, the unified log, stderr or logcat, in every build whose
+bake is not production trust; an Apple release build outside the agent's clock
+starts at its first `perf` ask. watchOS and the terminal host do not. A refusal
+for an event with no handler, an unknown view or an already-poisoned runner
+stays in the journal, and a data or shape reply's refusal is not alerted again
+after its admission alert.
 
 ## Run a terminal app
 
@@ -1044,7 +1054,10 @@ while leaving `/` in the browser), use either:
   and `web` `delegate_permission/common.get_login_creds` statements required by
   `include`-based `asset_statements` in generated and printed `assetlinks.json`
   files. Declare `host.android.certificates` so `sha256_cert_fingerprints` is
-  populated and `.well-known/assetlinks.json` is written on `app.origin`.
+  populated: `.well-known/assetlinks.json` is written to the web build when a
+  credential host matches `app.origin`'s full default-HTTPS origin
+  (`https://<host>`), while external hosts print the
+  `/.well-known/assetlinks.json` file to host there.
 
 Every `pathPrefixes` entry ends with `/` (`/` stands alone for the whole host)
 so Android's `android:pathPrefix` never matches sibling paths such as `/abc`
@@ -2217,6 +2230,7 @@ app's appearance choice to the embedding window or scene).
 | `ExactDialogs` | iOS and tvOS: a `dialog` shown by `showModal()` as UIKit's sheet, or as the author's box when it paints its surface; any `dialog` in the plan links it. On the Mac the core presents a `dialog` | `ExactDialogs.install()` |
 | `ExactSharing` | `share(…)`'s sheet, a link's context-menu Share item, and a received share's claim | `ExactSharing.install()` |
 | `ExactShowFile` | `showFile(path, title=)`'s Quick Look preview (`QuickLook` / `QuickLookUI`) | `ExactShowFile.install()` |
+| `ExactFrameHealth` | Frame health: its collectors, the developer menu's card, its reports and the agent's `perf frames` reads; every composition names it unless app.json turns frame health off | `ExactFrameHealth.install()` |
 
 Development builds log a missing Markdown or drag installation once per session,
 with the product and installation call. Without it, Markdown remains literal
@@ -3431,8 +3445,14 @@ and recorded as binary inputs.
 `maximumCallsPerCallGroup`, `supportedHandleTypes` (`generic`, `phoneNumber`,
 `emailAddress`), `ringtoneSound` and `iconTemplateImage`. The build writes them to the
 main iOS/iPadOS bundle only. The grant `device.calls-push` needs `device.calls`
-beside it, names no purpose, signs `aps-environment`, and wakes the app on a VoIP
-push. The bake refuses the grant without a root `callincoming` handler from `@exact/calls`.
+beside it, names no purpose, signs `aps-environment` on iOS, and wakes the app on an
+incoming `exact-call` push (PushKit VoIP push on iOS, high-priority FCM data message on
+Android, sharing the same `exact-call` envelope and `callsPushSubscription()`). On
+Android, when `@exact/push` is also bound its single `PushService` routes `exact-call`
+messages to `@exact/calls`; otherwise `@exact/calls` registers its own messaging service
+and reads `google-services.json` beside `app.json` or at
+`packages["@exact/calls"].android.googleServices`. The bake refuses the grant without a
+root `callincoming` handler from `@exact/calls`.
 
 ### Language and direction on macOS
 

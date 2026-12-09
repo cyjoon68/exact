@@ -67,6 +67,8 @@ extension Presenter {
             session?.canvases.reset()
 
             for id in Array(leaving.keys) { _ = endExit(id) }
+            teardown.finish()
+            revealing = nil; preparing = nil
             views.values.forEach { $0.forget() }
             root.subviews.forEach { $0.removeFromSuperview() }
             chrome = ChromeIndex(); documentRoot = nil; revealOwed = false
@@ -79,6 +81,7 @@ extension Presenter {
             for entry in awaitingFrame { entry.view?.awaitingShown = false }
             geometryApplied.removeAll(); placedAnew.removeAll(); gridMoved.removeAll(); awaitingFrame.removeAll()
             offWindowTextRasters.removeAll(); windowMoveNoted = 0; hasHeldElementScrolls = false
+            decoratedNodeCount = 0; extensionsRefreshPending = false; pendingFlowDecorationRoots.removeAll()
             announcedModal = nil; modalViews.removeAllObjects()
             fieldsWaiting.removeAll(); regionsUntold.removeAll(); regionMeasures = PositionArea.MeasureCache()
             hoverTransition &+= 1; inlineHoverTransition &+= 1
@@ -86,7 +89,7 @@ extension Presenter {
             hoveredInline = nil; hovered = nil; hoveredNodes = []; hoveredSvg = []; hoveredSvgOwner = nil; hoverTrack = HoverTrack(); editing = nil; inputStarted = nil
             cancelPendingFocus(); focusAsked = nil; autofocusedThisTurn = nil; pressHandoff = nil; svgFontsText = nil
             defaultPrevented = false; propagationStopped = false; pressHeld = ""; pressPoint = nil; pressInput = nil
-            scrollPump.reset(); textIndex.reset(); textClips = nil
+            scrollPump.reset(); textIndex.reset(); textClips = nil; textRasters.dropKept()
             textViews.removeAll(); owedText.removeAll(); textNamespace = nil; movingText.removeAll(); inlineMenuTexts.removeAll(); presentedText.removeAll(); changedText.removeAll()
             drags.reset(); nativeGeometry.reset()
             videoVisibility?.reset()

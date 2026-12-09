@@ -1,6 +1,9 @@
 #if os(iOS)
+import ExactKit
+import ExactCore
 import UIKit
 import CExact
+import CExact.FrameHealth
 import ObjectiveC
 
 /// Host UI outside the app's node tree, in a window of its own above the app's window, so above every sheet,
@@ -13,8 +16,6 @@ final class FrameHealthOverlay: UIView {
     /// The app's view whose appearance the card's window takes, and the registration that follows it
     fileprivate weak var appearanceSource: UIView?
     fileprivate var appearanceRegistration: UITraitChangeRegistration?
-    /// Posted when the card is shown or hidden, for the developer menu's checkmark
-    static let visibilityChanged = Notification.Name("ExactFrameHealthVisibilityChanged")
     let card = FrameHealthCardView()
     /// Exact's own frames, which the face shows where the screen's cannot be observed, and Details always
     private let reader = FrameHealthCardReader()
@@ -136,7 +137,7 @@ final class FrameHealthOverlay: UIView {
             card.drawNow()
         }
         CATransaction.commit()
-        NotificationCenter.default.post(name: Self.visibilityChanged, object: self)
+        NotificationCenter.default.post(name: FrameHealthLink.visibilityChanged, object: self)
     }
 
     override func didMoveToWindow() {
@@ -597,8 +598,10 @@ final class FrameHealthCardView: UIView {
         }
     }
     var scale: CGFloat = 1 { didSet { if scale != oldValue { setNeedsDisplay(); updateAccessibility(); updatePlots() } } }
-    /// The charts, fed by each frame while the card reads
-    private(set) lazy var chart = FrameHealthChart(in: content.layer)
+    /// The charts, fed by each frame while the card reads. Mounted on the card's own layer above
+    /// `content` (the plots stay well inside the card's rounded corners), so gliding chart updates
+    /// never invalidate `content`'s rounded-corner clip pass.
+    private(set) lazy var chart = FrameHealthChart(in: layer)
     /// The chart filling the chart area after a tap: 0 frame rate, 1 frame time
     private(set) var expanded: Int?
     private(set) var drag: FrameHealthCardFace.Drag?
@@ -688,8 +691,12 @@ final class FrameHealthCardView: UIView {
         content.frame = bounds
         for band in bands {
             let span = band.band.span
+            let wasHidden = band.isHidden
             band.isHidden = minimized && band.band != .header
-            band.frame = view(CGRect(x: 0, y: span.lowerBound, width: layout.width, height: span.upperBound - span.lowerBound))
+            let next = view(CGRect(x: 0, y: span.lowerBound, width: layout.width, height: span.upperBound - span.lowerBound))
+            let resized = band.frame.size != next.size
+            band.frame = next
+            if !band.isHidden && (wasHidden || resized) { band.requestDisplay() }
         }
         detailsScroll.isHidden = minimized || !state.showsDetails
         // UIKit lays the card out again when it moves, with its corners already for where it is; the bands beside a
@@ -772,10 +779,10 @@ final class FrameHealthCardView: UIView {
     /// Where Share is drawn, for the share sheet's popover
     var shareFrame: CGRect { view(layout.share) }
 
-    // Pass redraws to the face's bands, since the card's own layer draws nothing; each draws only when what it shows
-    // changed. A view that draws nothing of its own ignores `setNeedsDisplay()`, so the layers are asked directly
+    // Pass redraws only to visible bands whose subject changed, since the card's own layer draws
+    // nothing; unchanged bands stay clean and avoid redundant `display()` calls and CA commits.
     override func setNeedsDisplay() {
-        bands.forEach { $0.layer.setNeedsDisplay() }
+        for band in bands where !band.isHidden { band.requestDisplay() }
     }
 
     /// Lay out and draw now what needs it: the face, Details and the plots.
@@ -786,7 +793,7 @@ final class FrameHealthCardView: UIView {
         chart.drawNow()
     }
     override func setNeedsDisplay(_ rect: CGRect) {
-        for band in bands where band.frame.intersects(rect) { band.layer.setNeedsDisplay() }
+        for band in bands where !band.isHidden && band.frame.intersects(rect) { band.requestDisplay() }
     }
 
     /// A view of the card's that renders its picture as an image, which Core Animation commits in the update that asks
@@ -810,6 +817,14 @@ final class FrameHealthCardView: UIView {
         var subject: String? { nil }
         /// The subject last drawn, with the scale and size it was drawn at
         fileprivate var drawn: String?
+
+        /// Ask Core Animation to display this layer only if its subject, size or scale changed.
+        func requestDisplay() {
+            let scale = traitCollection.displayScale
+            if scale > 0, let subject = subject.map({ "\(scale) \(bounds.size) \($0)" }),
+               subject == drawn, layer.contents != nil { return }
+            layer.setNeedsDisplay()
+        }
 
         final class Picture: CALayer {
             override func display() {
@@ -1141,20 +1156,21 @@ extension DevMenu {
     private static var overlayKey: UInt8 = 0
 
     static func frameHealthOverlay() -> FrameHealthOverlay? {
-        guard let controller, let session, let container = frameHealthContainer, !(container is ExactView) else { return nil }
+        guard let controller, let session, let health = session.frameHealth as? FrameHealth, let container = frameHealthContainer,
+              !(container is ExactView) else { return nil }
         let scene = container.window?.windowScene
         if let existing = objc_getAssociatedObject(controller, &overlayKey) as? FrameHealthOverlay {
             let placed = existing.host.map { $0.windowScene === scene && scene != nil } ?? (existing.superview === container)
-            if existing.health === session.frameHealth, placed { return existing }
+            if existing.health === health, placed { return existing }
             existing.detach()
         }
-        let overlay = FrameHealthOverlay(health: session.frameHealth, session: session)
+        let overlay = FrameHealthOverlay(health: health, session: session)
         overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         if let scene {
             // A presented controller (a sheet, an alert, a full-screen cover) lives in the app window's transition
             // view, above every subview of the root controller's view; only a window above that window stays on top
-            let window = FrameHealthWindow(windowScene: scene)
-            let root = FrameHealthWindowController()
+            let window = ApparatusWindow(windowScene: scene)
+            let root = ApparatusWindowController()
             window.rootViewController = root
             window.windowLevel = .alert + 1
             window.backgroundColor = .clear
@@ -1186,39 +1202,9 @@ extension DevMenu {
         navigation.modalPresentationStyle = .pageSheet
         navigation.sheetPresentationController?.detents = [.medium(), .large()]
         navigation.sheetPresentationController?.prefersGrabberVisible = true
-        if let presenter, presenter.view.window is FrameHealthWindow { presenter.present(navigation, animated: !ExactEnv.agentFreezes) }
+        if let presenter, presenter.view.window is ApparatusWindow { presenter.present(navigation, animated: !ExactEnv.agentFreezes) }
         else { present(navigation) }
     }
 }
 
-/// The frame-health card's window. A touch reaches it only on the card or on what the card presents; everywhere
-/// else it passes to the app's window below.
-final class FrameHealthWindow: UIWindow {
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === self || hit === rootViewController?.view ? nil : hit
-    }
-
-    override var canBecomeKey: Bool { false }
-}
-
-/// The card window's root: the status bar, its style and the orientations stay the app's topmost controller's.
-final class FrameHealthWindowController: UIViewController {
-    private var app: UIViewController? {
-        var top = DevMenu.presenter
-        while let child = top?.childForStatusBarStyle { top = child }
-        return top
-    }
-
-    override func loadView() {
-        view = UIView()
-        view.backgroundColor = .clear
-    }
-
-    override var prefersStatusBarHidden: Bool { app?.prefersStatusBarHidden ?? false }
-    override var preferredStatusBarStyle: UIStatusBarStyle { app?.preferredStatusBarStyle ?? .default }
-    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { app?.preferredStatusBarUpdateAnimation ?? .fade }
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { DevMenu.presenter?.supportedInterfaceOrientations ?? .all }
-    override var prefersHomeIndicatorAutoHidden: Bool { DevMenu.presenter?.prefersHomeIndicatorAutoHidden ?? false }
-}
 #endif

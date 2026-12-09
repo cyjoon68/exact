@@ -59,6 +59,7 @@ package final class TextArea: NSTextView {
     /// Its inline atoms' and task checkboxes' accessibility elements, which the field's host lists
     /// after the field, and the window and colour changes their attachments are drawn again for.
     var atomElements: [AtomElement] = []
+    var hasAtoms = false
     var taskElements: [TaskElement] = []
     var atomLook: (window: ObjectIdentifier?, tokens: [NSObjectProtocol]) = (nil, [])
     /// Where the atom under the pointer starts, and the tracking that finds it, while a kind has `:hover` paint.
@@ -89,13 +90,13 @@ package final class TextArea: NSTextView {
         clicked = nil
         if window == nil { flushDeferredBlur() }
         super.viewDidMoveToWindow()
-        observeAtomLook(!atomElements.isEmpty || !taskElements.isEmpty)
+        observeAtomLook(hasAtoms || !taskElements.isEmpty)
     }
     // A new width rewraps the text: attachment frames, tooltips and cursor rectangles follow.
     package override func setFrameSize(_ size: NSSize) {
         let rewraps = size.width != frame.width
         super.setFrameSize(size)
-        if rewraps, !atomElements.isEmpty || !taskElements.isEmpty { atomsChanged() }
+        if rewraps, hasAtoms || !taskElements.isEmpty { atomsChanged() }
     }
     // Typed text never takes a link's, atom's or task's marks from the character before the caret.
     package override var typingAttributes: [NSAttributedString.Key: Any] {
@@ -675,6 +676,7 @@ package final class TextArea: NSTextView {
         owner.settlingComposition(self) { super.unmarkText() }
         // A commit that changes no text posts no change: paint held back
         // while it was marked catches up here, along with a `direction` or decoration that came meanwhile.
+        owner.restyleMarkup()
         owner.restyleDecorations()
         owner.applyBaseDirection(to: self)
         owner.applyTextAreaDecoration()
@@ -706,7 +708,7 @@ package final class TextArea: NSTextView {
     /// Return: the app's `beforeinput` first, then the Markdown editor's
     /// list continuation, else a line break (LLP 1045 D6).
     package override func insertNewline(_ sender: Any?) {
-        guard isEditable, markup != nil, !hasMarkedText(), let owner else { super.insertNewline(sender); return }
+        guard isEditable, markup != nil, !hasMarkedText(), let owner, owner.isMarkdown else { super.insertNewline(sender); return }
         let line = {
             if !owner.formatMarkup("newline"), self.markup == nil, owner.textArea === self, self.isEditable {
                 super.insertNewline(sender)
@@ -731,7 +733,7 @@ package final class TextArea: NSTextView {
            NodeView.commandKey(event) == "c" {
             copyPlainText(nil); return true
         }
-        if markup != nil, isEditable, !hasMarkedText(),
+        if markup != nil, owner?.isMarkdown == true, isEditable, !hasMarkedText(),
            event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command {
             switch NodeView.commandKey(event) {
             case "b": return owner?.formatMarkup("bold") == true
@@ -766,7 +768,7 @@ package final class TextArea: NSTextView {
 
     @objc package func copyPlainText(_ sender: Any?) {
         guard markup != nil, selectedRange().length > 0,
-              let plain = MarkdownLink.installed?.plain(string, range: selectedRange(), atoms: owner?.props["atoms"] ?? "", faces: owner?.props["atomFaces"] ?? "", spoken: false) else { return }
+              let plain = MarkdownLink.installed?.plain(string, range: selectedRange(), atoms: owner?.props["atoms"] ?? "", faces: owner?.props["atomFaces"] ?? "", plain: owner?.isMarkdown != true, spoken: false) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(plain, forType: .string)
     }
@@ -980,7 +982,7 @@ extension NodeView {
     }
     func configureMarkup() {
         guard let f = textArea as? TextArea else { return }
-        if props["markup"] == "markdown" {
+        if usesAtomMarkup {
             if f.markup == nil {
                 f.markup = MarkdownLink.installed?.editor()
                 applyTextAreaDecoration()

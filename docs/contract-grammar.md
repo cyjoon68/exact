@@ -1241,6 +1241,12 @@ the ask it ended: `fail source` failed the ask, or a `fail fetch`, a failing `an
 does not count. Without it, a test still prints those as `unarranged:` notes, and verify counts
 them as findings.
 
+A step that can run an action, a timer, a `then` or a navigation (`tap`, `type`, including
+`type "<id>" key "<name>"`, `clock`, `back`, `reload` and the like) fails the test there when
+the journal shows a refused commit or a poisoned runner that no earlier check reported; a
+refusal while the app loads fails it before the first step. Once the window has closed, no
+step checks. An event with no handler or an unknown view does not count.
+
 Properties live beside the scripts in a test file; a file declaring a component
 cannot declare a property. They compile to nothing an app runs. `contract verify`
 checks them against each script's observations on the runner and Lean.
@@ -2762,7 +2768,7 @@ one pill: a label that is not its source, an optional icon, a tooltip
 (LLP 1045.000). A caret cannot stand
 inside it, a selection takes it whole, Backspace at its end (Delete at its start)
 removes its whole source as one undo step, ⌥⌫ takes it with the spaces before
-the caret, and a press selects it and then is the node's `atompress`. The value
+the caret, and a press selects it and, unless declared `role="none"`, is the node's `atompress`. The value
 stays the source; copy takes the source, ⌘⇧C the labels.
 
 ```text
@@ -2787,7 +2793,11 @@ component Composer
   space; or `prefix="@"`, one of the characters at the start of a word, then a
   bare run or a `"…"` string, followed by white space. A relative link and a
   prefix token are atoms only when a face names their source; a scheme link
-  always is. It may take `role="link"` (a button by default) and its style,
+  always is. It may take `role="link"` or `role="none"` (`button` by default). An
+  atom declared `role="none"` is a token that only shows: it is read once as part
+  of the field's or text's value, is not announced as a button, is no stop of its
+  own for a screen reader, and raises no `atompress` (in the editor a press still
+  selects it). It also takes its style,
   CSS's rows on its line or in an indented block under it: `color`,
   `background-color`, `border-color`, `border-radius` (one length in px),
   `outline` (a width, `solid` and a colour, or `none`), `outline-offset` (px,
@@ -2816,8 +2826,9 @@ component Composer
 - `atoms="a b"` on a `text` or `textarea` lists the kinds it recognizes
   (`lower-atom-field`, `lower-atom-unknown`). Two kinds with one scheme,
   a shared prefix character, or both relative are refused
-  (`lower-atom-duplicate`). On the web, omit `markup="markdown"` or write
-  `markup="none"` for a plain field with pills. The declared forms still
+  (`lower-atom-duplicate`). On the web and Apple hosts (macOS, iOS, tvOS),
+  omit `markup="markdown"` or write `markup="none"` for a plain field with
+  pills. The declared forms still
   match, including bracketed links with a declared scheme or relative kind.
   All other text is literal, so `*word*` keeps its asterisks, `# heading`
   stays text, and Return inserts only a newline. A plain textarea with atoms
@@ -2826,8 +2837,8 @@ component Composer
   `MarkdownSelection`, whose `atom` is the source of the selected pill and
   whose `unavailable` lists all format commands. Selection offsets in a
   plain reader count the pill's source in UTF-16 units. A plain textarea
-  takes either `atoms` or `decorations`. Native hosts require
-  `markup="markdown"` with `atoms`.
+  takes either `atoms` or `decorations`. watchOS, Linux, Windows, Android,
+  and the terminal host require `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text
@@ -2861,8 +2872,10 @@ component Composer
   over a label of `"a.png 40%"`).
 - `atompress` hands its action an optional `AtomEvent`: `kind`, `source`,
   `href` (a link's destination as written), `start`, `end` (UTF-16) and the
-  modifiers. It never navigates. In the reader an atom is a tab stop that
-  Return or Space presses (a link atom, Return only); in the editor it is not.
+  modifiers. It never navigates. In the reader an interactive atom (`button` or
+  `link`) is a tab stop that Return or Space presses (a link atom, Return only);
+  a `role="none"` atom is not focusable and raises no `atompress`. In the editor
+  none is a tab stop.
   `rangeFrame` over its range is its pill, in the editor and the reader alike,
   where a popover anchors; elsewhere in a reader's text it is unavailable, as
   it is in a macOS paragraph that lays out off the main thread (LLP 1072): 64

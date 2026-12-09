@@ -52,7 +52,7 @@ extension NodeView {
     }
     /// What a face draws of it: the runs `visibility` hides are left out, and an `aria-hidden` run is kept.
     var drawnParagraphText: String {
-        if props["markup"] == "markdown", props["text"] != nil { return drawnContent }
+        if usesAtomMarkup, props["text"] != nil { return drawnContent }
         guard !inlineText.isEmpty else { return paragraphText }
         return inlineText.lazy.filter { $0.paints && $0.isVisibleForReading }.map(\.readingText).joined()
     }
@@ -62,7 +62,7 @@ extension NodeView {
     var spokenParagraphText: String { spokenParagraphText(excluding: []) }
 
     func spokenParagraphText(excluding: Set<UInt32>) -> String {
-        if props["markup"] == "markdown", props["text"] != nil { return spokenContent }
+        if usesAtomMarkup, props["text"] != nil { return spokenContent }
         guard inlineText.contains(where: { $0.props["accessibilityElementsHidden"] == "true" || excluding.contains($0.id) }) else {
             return drawnParagraphText
         }
@@ -213,7 +213,8 @@ extension NodeView {
         let paragraph = ParagraphAccessibility(owner: self)
         paragraph.accessibilityLabel = props["accessibilityLabel"] ?? spokenParagraphText
         paragraph.accessibilityValue = spokenValue
-        paragraph.accessibilityLanguage = presenter?.documentLanguage
+        let lang = paragraphLanguage
+        paragraph.accessibilityLanguage = lang.isEmpty ? nil : lang
         paragraph.accessibilityTraits = headingLevel != nil ? [.staticText, .header] : .staticText
         paragraph.accessibilityFrameInContainerSpace = contentBox()
         return [paragraph] + children
@@ -357,7 +358,8 @@ private final class InlineAccessibility: UIAccessibilityElement, InspectionOwned
         _owner = NodeRef(wrappedValue: owner); id = run.id
         super.init(accessibilityContainer: owner)
         accessibilityIdentifier = run.props["testId"]
-        accessibilityLanguage = owner.presenter?.documentLanguage
+        let lang = owner.paragraphLanguage
+        accessibilityLanguage = lang.isEmpty ? nil : lang
         accessibilityLabel = owner.inlineName(run, text: text)
         accessibilityTraits = !(run.props["href"] ?? "").isEmpty || run.props["accessibilityRole"] == "link" ? .link : run.props["accessibilityRole"] == "button" ? .button : .staticText
         if owner.presenter?.inlineAriaUnavailable(id) == true { accessibilityTraits.insert(.notEnabled) }
