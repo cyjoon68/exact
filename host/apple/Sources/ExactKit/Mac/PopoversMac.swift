@@ -75,21 +75,82 @@ final class NativePopover: NSObject, NSPopoverDelegate {
         popover.contentSize = home.size
         popover.delegate = self
     }
+    enum Anchor {
+        case view(NSView, NSRect, NSRectEdge)
+        case toolbar(NSToolbarItem)
+    }
     /// Where it points while shown, by its margins (the gap to its invoker):
     /// the view it was shown against, and the rectangle for given margins in it.
     var positioning: (view: NSView, rect: (PositionArea.Margins) -> NSRect)?
+    var resolveAnchor: ((PositionArea.Margins, NSRectEdge) -> Anchor?)?
     var margins = PositionArea.Margins()
+    var edge: NSRectEdge = .maxY
+    private weak var anchoredToolbarItem: NSToolbarItem?
+    private var anchoredPreferredEdge: NSRectEdge?
+
+    /// Places the popover at its current margins and `position-area` edge,
+    /// updating `positioningRect` in place when only the rectangle moves and
+    /// re-showing without animation when the edge, anchor view or toolbar
+    /// attachment changes while shown.
+    func applyAnchor(margins: PositionArea.Margins, edge: NSRectEdge, initial: Bool = false) {
+        guard let target = resolveAnchor?(margins, edge) else { return }
+        self.margins = margins
+        self.edge = edge
+        switch target {
+        case .toolbar(let item):
+            positioning = nil
+            if !initial, popover.isShown, anchoredToolbarItem === item { return }
+            anchoredToolbarItem = item
+            anchoredPreferredEdge = nil
+            reopenAnchor(initial: initial) { popover.show(relativeTo: item) }
+        case .view(let at, let rect, let preferred):
+            let sameAnchor = !initial && popover.isShown && anchoredToolbarItem == nil
+                && positioning?.view === at && anchoredPreferredEdge == preferred
+            positioning = (at, { [weak self] m in
+                guard case .view(_, let r, _)? = self?.resolveAnchor?(m, edge) else { return rect }
+                return r
+            })
+            if sameAnchor {
+                if popover.positioningRect != rect { popover.positioningRect = rect }
+                return
+            }
+            anchoredToolbarItem = nil
+            anchoredPreferredEdge = preferred
+            reopenAnchor(initial: initial) { popover.show(relativeTo: rect, of: at, preferredEdge: preferred) }
+        }
+    }
+
+    private func reopenAnchor(initial: Bool, _ show: () -> Void) {
+        guard !initial, popover.isShown else { show(); return }
+        let wasAnimated = popover.animates
+        let oldWindow = window
+        let focused = oldWindow.flatMap { host?.focusOwner($0) }
+        let selection = (oldWindow?.firstResponder as? NSTextView)?.selectedRange()
+        let wasKey = oldWindow?.isKeyWindow == true
+        popover.animates = false
+        show()
+        popover.animates = wasAnimated
+        if let destination = window, popover.isShown {
+            if wasKey { destination.makeKey() }
+            if let focused, host?.focusOwner(destination) !== focused, !focused.isHiddenOrHasHiddenAncestor {
+                destination.makeFirstResponder(focused)
+                if let selection, let editor = destination.firstResponder as? NSTextView { editor.setSelectedRange(selection) }
+            }
+        }
+    }
+
     /// Its margins changed while shown: the gap to its invoker follows.
     func reanchor(_ margins: PositionArea.Margins) {
-        guard margins != self.margins else { return }
-        self.margins = margins
-        if let positioning, popover.isShown { popover.positioningRect = positioning.rect(margins) }
+        let edge = node.map { MenuHost.edge(PositionArea.of($0)) } ?? self.edge
+        guard margins != self.margins || edge != self.edge else { return }
+        if popover.isShown { applyAnchor(margins: margins, edge: edge) }
+        else { self.margins = margins; self.edge = edge }
     }
-    /// Its insets moved while shown (LLP 1021 D2): it points at the new point.
+    /// Its insets or `position-area` changed while shown (LLP 1021 D2): it
+    /// points at the new point, edge or anchor.
     func repoint() {
-        guard let positioning, popover.isShown else { return }
-        let rect = positioning.rect(margins)
-        if popover.positioningRect != rect { popover.positioningRect = rect }
+        guard popover.isShown, let node else { return }
+        applyAnchor(margins: PositionArea.margins(of: node), edge: MenuHost.edge(PositionArea.of(node)))
     }
     /// The content's size, as layout returned it.
     func fit(_ size: CGSize) {
@@ -178,7 +239,7 @@ extension MenuHost {
             } else if entry.sourced {
                 // Sized in its option's region, as the web's (PopoverRegion.swift).
                 // A button in the window's bar scrolls with nothing.
-                let scroll = entry.source.flatMap { presenter.toolbar.anchor(of: $0, in: entry.layer) == nil && !presenter.statusItems.places($0) ? presenter.anchorScroll($0, outside: entry.layer) : nil } ?? .zero
+                let scroll = entry.source.flatMap { (entry.run != nil || (presenter.toolbar.anchor(of: $0, in: entry.layer) == nil && !presenter.statusItems.places($0))) ? presenter.anchorScroll($0, outside: entry.layer) : nil } ?? .zero
                 let at = presenter.placePainted(entry.popover, laid: box.size, anchor: anchor, scroll: scroll,
                                                 pageScroll: document == nil ? .zero : presenter.viewport.contentView.bounds.origin, overflow: PositionArea.overflow(of: entry.popover, page: page),
                                                 history: &entry.placement, told: &entry.block, in: entry.layer, bounds: entry.layer.bounds)
@@ -297,6 +358,7 @@ extension MenuHost {
 
     /// The popovers AppKit shows, each a Tab loop of its own (KeyViewLoopMac.swift).
     var windowed: [NativePopover] { entries.compactMap(\.native) }
+    func repointWindowed() { for entry in entries { entry.native?.repoint() } }
 
     /// Show `entry`'s popover as AppKit's, against `source`. False when
     /// there is nothing to anchor it to: it is painted then.
@@ -319,12 +381,12 @@ extension MenuHost {
         let view: NSView, invoker: NSRect
         if let windowContent, pressed() != nil, source.window != nil {
             (view, invoker) = (windowContent, windowContent.convert(self.anchor(source, in: source, run: entry.run), from: source))
-        } else if let content = windowContent, let bar = presenter.toolbar.anchor(of: source, in: content) { (view, invoker) = (content, bar) }
-        else if let status = presenter.statusItems.button(for: source), status.window?.isVisible == true, status.window!.frame.height > 0 {
+        } else if entry.run == nil, let content = windowContent, let bar = presenter.toolbar.anchor(of: source, in: content) { (view, invoker) = (content, bar) }
+        else if entry.run == nil, let status = presenter.statusItems.button(for: source), status.window?.isVisible == true, status.window!.frame.height > 0 {
             (view, invoker) = (status, status.bounds)
-        } else if let content = windowContent, let status = presenter.statusItems.anchor(of: source, in: content) {
+        } else if entry.run == nil, let content = windowContent, let status = presenter.statusItems.anchor(of: source, in: content) {
             (view, invoker) = (content, status)
-        } else if source.window != nil, !presenter.statusItems.places(source) { (view, invoker) = (source, self.anchor(source, in: source, run: entry.run)) }
+        } else if source.window != nil, entry.run != nil || !presenter.statusItems.places(source) { (view, invoker) = (source, self.anchor(source, in: source, run: entry.run)) }
         else { return false }
         guard view.window?.isVisible == true else { return false }
         // Pointed at in `view`: one opened at its invoker and given insets
@@ -365,11 +427,19 @@ extension MenuHost {
         // The author's margin stands between the popover and its invoker: the
         // anchor's rectangle moved out by it, in the window's content view,
         // since AppKit keeps a rectangle to the view it is given in.
-        // A margin changed while it is shown moves the rectangle in the same view.
-        let content = view.isFlipped ? view.window?.contentView : nil
-        let at: NSView = margins.gap(edge) > 0 ? content ?? view : view
-        let pointing = { [weak view, weak at] (margins: PositionArea.Margins) -> NSRect in
-            guard let view, let at else { return anchor }
+        // A margin or `position-area` changed while shown updates the rect or
+        // re-shows against the new edge or toolbar item.
+        native.resolveAnchor = { [weak presenter, weak pop, weak source, weak window, weak view] (margins: PositionArea.Margins, edge: NSRectEdge) -> NativePopover.Anchor? in
+            guard let pop else { return nil }
+            if let presenter, let source, let window,
+               Self.usesToolbarAnchor(pop), pointed() == nil,
+               let item = presenter.toolbar.items[source.id],
+               window.toolbar?.items.contains(where: { $0 === item }) == true {
+                return .toolbar(item)
+            }
+            guard let view, view.window?.isVisible == true else { return nil }
+            let content = view.isFlipped ? view.window?.contentView : nil
+            let at: NSView = margins.gap(edge) > 0 ? content ?? view : view
             let gap = view.isFlipped ? margins.gap(edge) : 0
             var rect = pointed() ?? invoker
             switch edge {
@@ -378,17 +448,10 @@ extension MenuHost {
             case .maxX: rect.size.width += gap
             default: rect.origin.x -= gap; rect.size.width += gap
             }
-            return at === view ? rect : at.convert(rect, from: view)
+            let targetRect = at === view ? rect : at.convert(rect, from: view)
+            return .view(at, targetRect, at.isFlipped ? edge : Self.unflipped(edge))
         }
-        let rect = pointing(margins)
-        native.positioning = (at, pointing)
-        native.margins = margins
-        if Self.usesToolbarAnchor(pop), pointed() == nil, let item = presenter.toolbar.items[source.id], window.toolbar?.items.contains(where: { $0 === item }) == true {
-            native.positioning = nil // a toolbar item's popover points at the item
-            native.popover.show(relativeTo: item)
-        } else {
-            native.popover.show(relativeTo: rect, of: at, preferredEdge: at.isFlipped ? edge : Self.unflipped(edge))
-        }
+        native.applyAnchor(margins: margins, edge: edge, initial: true)
         guard native.popover.isShown else {
             // AppKit showed none (its invoker is hidden or scrolled out of
             // sight): the page paints it, as it would have. Its subtree goes

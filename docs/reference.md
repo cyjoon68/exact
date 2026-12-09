@@ -8611,7 +8611,7 @@ A data crate answers the view's sources in Rust instead of `app.ts`: an app's
 | `query(source, args)` | Synchronous default for `answer`: no I/O, no `Store`. `answer` delegates here unless overridden; a source that overrides `answer` bypasses `query` at bake, `render=build` and run time. `Err(DataError::Unavailable(…))` leaves the resource unbaked; every host asks again at launch. |
 | `answer(store, source, args)` | Asked at bake, `render=build` and run time: `Answer::Now(value)` to answer immediately (baked into the plan at build), or `Answer::Later(request)` for the host to run (storage, `fetch`). The default calls `query`. At bake, `Answer::Later` leaves the resource unbaked; during `render=build`, the build runs `Answer::Later` requests (resolving relative URLs against the document's effective HTML base and `app.origin`; without an origin, a relative request fails and reaches `parse`). To bake compiled data and refresh it from the network once open, answer with the compiled value initially (or fall back to it in `parse` when a request fails) and refresh the resource from a task. A resource left unbaked is asked at boot, before the host has started storage. There `Err(DataError::Unavailable(…))`, `UnknownSource`, `BadArguments` or `Interface` refuses the boot: the app does not start (the agent says `the app booted with an error`; a release build shows no view). On a resource with something to show (its type's zero, or a declared placeholder), `Failed(code, …)` boots with the resource failed (`failure(x)`); `DeferredAtBake` and `Answer::Later` boot with it pending; `Overrun` boots with it pending and asks again twice, at 250 ms and 1 s, and a third fails the resource while the app runs on; an `answer` that wrote the store fails it at once, since asking again would write again. An `else source()` must answer synchronously. The view shows the type's zero while an unbaked placeholder loads its source, waits for its worker turn, or waits for a device fact; `Failed`, `Overrun`, `Answer::Later`, and other `DeferredAtBake` errors refuse the placeholder. On the web's JS target the page loads a Rust module after its first frame, so the build asks a fresh module session for `/`, each static client route, any client-rendered `notfound` route, and each supported locale table in release, the dev loop and tests (passing the build's `production`, `version`, and `buildNumber` delivery facts): what it answers now is in each baked route's first frame (matched on baked routes by evaluated arguments, while `out/app.plan` and the JS server bundle stay unbaked so `render=build` and `render=request` evaluate live). Unmatched routes, answers that vary for the same arguments across launches, store-writing `else` rows, and `else` rows beside a Rust resource receiving a device-specific launch input or another Rust store reader wait for the module and run all fallbacks live in dependency order; on an unawaited launch, a browser-evaluated argument that misses the baked table on a required fallback or a preceding Rust call defers mounting and re-runs live once the module loads. Optional bakes with no Rust `else source()` row fall back to the unbaked plan if the pass bound or web-bake deadline is exceeded. A Rust-owned `else source()` row the build cannot answer deterministically on any route or locale (`Answer::Later`, an error, or an answer tainted by the ambient clock or randomness) fails the build. Beside `app.ts`, the page already loads the Rust module before mounting, so Rust-owned `else source()` rows are validated through both providers at build and executed live against the provider at launch while `app.ts` answers remain live in the page. A source that needs storage answers `Answer::Later` and finishes in `parse`. |
 | `parse(store, source, args, outcome)` | What the host brought back for that request: answer, or hand back one more request. |
-| `answer_for(target, store, source, args)` / `parse_for(target, store, source, args, outcome)` | Target-aware forms of `answer` and `parse`; their defaults delegate to `answer` and `parse`. Every resource, mutation and parallel send carries its `Target` (`Resource(i)`, `Mutation(i)` or `Sent(i, n)`) on native hosts (linked and replaced modules), the web `--wasm` host, the Rust renderer and the web JS target (development and production builds). Native-module `tool:` callbacks, widget snapshot refreshes and Rust-renderer `pages=` route enumeration call untargeted `answer`/`parse`. Each target names one row (or one parallel send), not an individual call: key a parked call by `store.call()`, the host's per-call id (monotonic across the runner or page, preserved through every `parse_for` and `parse_fetch_for` of the call, updated to the newer call's id when a request is kept, restored on a refused commit, and `None` in an untargeted `answer` and in `dispatch` — save `store.call()` beside the token in `answer_for` or `parse_for`, where the token is handed out). |
+| `answer_for(target, store, source, args)` / `parse_for(target, store, source, args, outcome)` | Target-aware forms of `answer` and `parse`; their defaults delegate to `answer` and `parse`. Every resource, mutation and parallel send carries its `Target` (`Resource(i)`, `Mutation(i)` or `Sent(i, n)`) on native hosts (linked and replaced modules), the web `--wasm` host, the Rust renderer and the web JS target (development and production builds). Native-module `tool:` callbacks, widget snapshot refreshes and Rust-renderer `pages=` route enumeration call untargeted `answer`/`parse`. Each target names one row (or one parallel send), not an individual call: key a parked call by `store.call()`, the host's per-call id (monotonic across the runner or page, preserved through `dispatch`, `parse_for`, and `parse_fetch_for` of the call, updated to the newer call's id when a request is kept, restored on a refused commit, and `None` in an untargeted `answer`, background work, or kept-reply delivery). |
 | `forgotten(store, in_flight)` | Called after a commit that drops an in-flight request (newer arguments, equal-argument `refresh`, a kept request that moved to a newer call id, an immediate answer, a mutation assignment, a retired component or list member, poison, or a refused commit), listing each surviving `InFlight` request (including its host per-call id, `InFlight::call`) so a source can drop parked state for every ended call. Delivered across all executors: in-process hosts (linked native hosts, the web `--wasm` host and the Rust renderer), replaced Rust modules (`exact-logic` native and Wasm via Logic ABI op 6), worker-placed and mixed wrappers (`Placed`/`Mixed`), and the web JS target. |
 | `changes(changed)` | Receives an `exact_runner::Changed` handle once the host installs a wake on the runner (LLP 1016.002). Keep the handle and call `changed.topic("...")` from any thread when background data changes; every resource whose last `answer` or `parse` called `store.observe_topic("...")` with that topic is asked again on the host's next pump, coalescing bursts and deferring an in-flight request's re-ask until its reply lands. Announcements after the runner closes or replaces its listener are silent no-ops. Leave `native()` as `None`; `native()` is reserved for TypeScript/host native modules. |
 | `app_id()` | The app's identity, which names its storage: `com.example.my-app-3f9a2c` (`exact new` writes the name and six random hex digits), or for a game `com.exact.<Game::ID>` unless its app.json names one. A source that names none takes app.json's `app.id` in the app's build, so its storage (`app:/data`, kept answers, `persist` states, an agent drive's `--storage`) is the app's; one that names its own keeps it, so write the same id as app.json or leave it out. |
@@ -8730,6 +8730,78 @@ For custom generation,
 pass to `contract::rust`; the names are compiler metadata, outside the binary
 plan. Scoped names such as `Point__exact` become `PointExact`.
 `Value::Number`, `Value::str`, `Value::Bool` and `Value::list` are the rest.
+
+### Slow answers
+
+A Rust source's `answer` and `parse` (and their `_for` forms; a mutation's `send` is an
+`answer`) run on the runner's thread, which the app's frames and input wait on, and
+nothing else runs there until each returns. Unlike a TypeScript turn, a linked Rust call
+has no time budget and is never refused for its length. A development build on a native
+host times each resource or mutation `answer` and `parse` call after boot, and journals
+one that held the thread past 100 ms, a TypeScript turn's default budget, in exact-js's
+words for such a turn (`agent … logs` reads it):
+
+```
+a data turn held the UI thread 152 ms: `rows`
+```
+
+A production build times nothing, and neither build times a tool's handler or a
+snapshot refresh. Work that can take that long belongs on the host's I/O worker:
+`answer` returns a continuation, `continuation` hands the host the work, and what the
+work returns reaches `parse` as the outcome:
+
+```rust
+use exact_runner::{Answer, DataError, DataSource, HostWork, Outcome, Request, Store, Value};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Rows {
+    next: u64,
+    // What each handed-out continuation will work on. A `Value` is not `Send`.
+    asked: HashMap<u64, String>,
+}
+
+impl HostWork for Rows {}
+
+impl DataSource for Rows {
+    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
+        Err(DataError::Unavailable(format!("`{source}` answers on the host's worker")))
+    }
+
+    fn answer(&mut self, _: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
+        let filter = args.first().and_then(Value::as_str).unwrap_or_default();
+        self.next += 1;
+        self.asked.insert(self.next, filter.to_owned());
+        Ok(Answer::Later(Request::continuation::<Self>(self.next)))
+    }
+
+    // Called on the runner's thread; the closure runs on the host's I/O worker, owns what
+    // it needs, and holds no `Store`.
+    fn continuation(&mut self, token: u64) -> Option<Box<dyn FnOnce() -> Outcome + Send>> {
+        let filter = self.asked.remove(&token)?;
+        Some(Box::new(move || Outcome::Storage(build_rows(&filter))))
+    }
+
+    // A refused commit never dispatches the continuation it handed out.
+    fn discard(&mut self, token: u64) {
+        self.asked.remove(&token);
+    }
+
+    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
+        match outcome {
+            Outcome::Storage(bytes) => Ok(Answer::Now(decode_rows(&bytes)?)),
+            other => Err(DataError::Unavailable(format!("{other:?}"))),
+        }
+    }
+}
+```
+
+`parse` runs on the runner's thread again, so keep it to decoding. Continuations stay in
+order on one lane unless one opts out with `.independent(…)`
+([What a data module can use](#what-a-data-module-can-use)). Only a native host's linked
+source hands them out: a replaced module (after a Rust edit in development, or a Rust
+update) and the web refuse them, and there a source chains host requests instead
+([recipe](recipes/web-rust-data.md)).
 
 ### GPU device requirements
 
