@@ -1,0 +1,112 @@
+#if os(iOS)
+import UIKit
+import XCTest
+@testable import ExactKit
+@testable import ExactNavigation
+@testable import ExactNativeViews
+
+/// A header whose title is a glass pill (LLP 1075.003 §9.10): the bar mounts
+/// the whole title — the glass capsule, the sized mark and the heading — as
+/// `UINavigationItem.titleView`, rather than drawing plain words and dropping
+/// the surface and the mark. `bun host/apple/build.mjs --test --ios` compiles
+/// the fixture this boots.
+final class TitleGlassPillIOSTests: XCTestCase {
+    private var window: UIWindow?
+    private var session: ExactSession?
+
+    override func tearDown() {
+        session?.destroy()
+        window?.isHidden = true
+        session = nil
+        window = nil
+        super.tearDown()
+    }
+
+    func testAPillTitleIsTheBarsTitleView() throws {
+        let session = try boot(), p = session.presenter
+        let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
+        let route = try XCTUnwrap(nav.topViewController as? RouteController)
+        let shape = try XCTUnwrap(HeaderShape.bar(of: route.node))
+        let group = try XCTUnwrap(shape.group, "the heading's group is the title")
+        let pill = try XCTUnwrap(group.pill, "the wrapper's glass is the title's surface")
+        XCTAssertEqual(pill.material, "glass")
+        XCTAssertEqual(pill.corners.first?.width ?? 0, 22, accuracy: 0.5)
+        XCTAssertEqual(pill.padding, [0, 14, 0, 6])
+        XCTAssertEqual(pill.gap, 8)
+        let mark = try XCTUnwrap(group.avatar, "the sized image before the heading is the mark")
+        XCTAssertEqual(mark.size, 32)
+        XCTAssertTrue(group.titleGlyphs.isEmpty, "the mark is the avatar, not a glyph of the title's line")
+        XCTAssertTrue(group.placed.contains { $0.props["testId"] == "title-mark" }, "the bar stands for the mark")
+        let row = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "title-pill" })
+        XCTAssertEqual(group.tap, row.id, "the pill presses the authored row")
+
+        waitFor("the pill's title view") { route.navigationItem.titleView is HeaderTitleView }
+        let view = try XCTUnwrap(route.navigationItem.titleView as? HeaderTitleView)
+        waitFor("the pill's title lays out") { view.bounds.height > 0 && view.avatar.bounds.width > 0 }
+        window?.layoutIfNeeded()
+        view.layoutIfNeeded()
+        XCTAssertEqual(view.title.text, "Studio", "the title is the heading's words alone")
+        XCTAssertFalse(view.avatar.isHidden)
+        XCTAssertEqual(view.avatar.bounds.width, 32, accuracy: 0.5)
+        XCTAssertEqual(view.intrinsicContentSize.height, 44, "the bar's title height")
+        XCTAssertGreaterThanOrEqual(view.intrinsicContentSize.width, 32 + 8 + 20, "the mark, the gap and the padding")
+        let capsule = try XCTUnwrap(descendants(of: view).compactMap { $0 as? UIVisualEffectView }.first,
+                                    "the glass capsule behind the mark and the words")
+        XCTAssertFalse(capsule.isHidden)
+        XCTAssertEqual(capsule.layer.cornerRadius, 22, accuracy: 0.5, "the authored radius")
+        XCTAssertEqual(capsule.bounds.height, view.bounds.height, accuracy: 0.5, "the capsule fills the title")
+        if #available(iOS 26.0, *) {
+            XCTAssertTrue(capsule.effect is UIGlassEffect, "the platform's glass on iOS 26")
+        }
+        XCTAssertEqual(view.accessibilityLabel, "Studio")
+        XCTAssertTrue(view.isEnabled, "the pill presses its row")
+        XCTAssertTrue(try XCTUnwrap(p.views.values.first { $0.props["testId"] == "header-home" }).isHidden,
+                      "the authored header is still the bar's")
+    }
+
+    /// A row around the heading with no material is no pill: the title keeps
+    /// the bar's drawing, and a symbol before the heading stays a glyph of its
+    /// line, as it was.
+    func testARowWithNoMaterialIsNoPill() throws {
+        let session = ExactApp.shared.makeSession(label: "plain-title-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let row = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        let mark = NodeView(id: 4, kind: "image", presenter: p)
+        row.applyStyle(["display": "flex", "flex_direction": "row"])
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        mark.props = ["imageSource": "symbol:checkmark.seal.fill", "symbolName": "checkmark.seal.fill"]
+        mark.applyStyle(["width": 32, "height": 32])
+        header.addSubview(row); row.addSubview(mark); row.addSubview(heading)
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertNil(group.pill)
+        XCTAssertNil(group.avatar)
+        XCTAssertEqual(group.titleGlyphs.map(\.name), ["checkmark.seal.fill"])
+    }
+
+    /// The fixture booted in a window of a phone's size, its first route shown.
+    private func boot() throws -> ExactSession {
+        let session = ExactApp.shared.makeSession(label: "title-glass-pill-\(UUID().uuidString)")
+        self.session = session
+        let view = ExactView(session: session), host = UIViewController()
+        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
+        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.addSubview(view)
+        self.window = window
+        XCTAssertNil(session.boot(plan: try fixturePlan("TITLE_GLASS_PILL"), size: window.bounds.size).error)
+        view.frame = host.view.bounds
+        view.layoutIfNeeded()
+        waitFor("the first route") { session.presenter.navigationHost.primaryNavigation?.topViewController is RouteController }
+        return session
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap { descendants(of: $0) }
+    }
+}
+#endif

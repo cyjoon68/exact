@@ -20,6 +20,9 @@ package struct BadgeFace: Equatable {
     package let pictureNode: UInt32?
     let light: [[Double]], dark: [[Double]]
     let corners: [CGSize]
+    /// How much of its box the face's symbol fills: a filled box draws a
+    /// badge's glyph at 0.42 of it, a bare mark at all of it.
+    let glyphScale: CGFloat
     /// The face's outline in `rect`, its box's corners
     package func outline(in rect: CGRect) -> CGPath { BorderPaint.roundedRect(rect, corners, shape: nil) }
     #if !os(macOS)
@@ -77,6 +80,7 @@ package struct BadgeFace: Equatable {
         fit = pictured?.style["object_fit"]?.string ?? "fill"
         light = colours(false); dark = colours(true)
         corners = box.cornerSizes(in: CGRect(x: 0, y: 0, width: size, height: size))
+        glyphScale = 0.42
         #if !os(macOS)
         darkScheme = box.drawsDark
         let textNode = !authored && ink?.isParagraph == true ? ink : nil
@@ -93,11 +97,49 @@ package struct BadgeFace: Equatable {
         } ?? [nil, nil]
         #endif
     }
+
+    /// A bare image before a pill's heading: the mark the author gave a fixed
+    /// size draws at that size, with no fill of its own. A symbol draws all of
+    /// its box; a picture fills it (`object-fit`). `barOwner`: as `init(box:)`.
+    package init?(image node: NodeView, barOwner: NodeView? = nil) {
+        guard node.kind == "image" else { return nil }
+        let symbol = node.faceSymbol
+        let pictured = symbol == nil ? node : nil
+        guard symbol != nil || node.imageSource != nil else { return nil }
+        // A header's image crosses its authored points as `faceBoxSize`; a
+        // page's image (in a test's hand-built tree) wears them as its style.
+        let authored = node.props["faceBoxSize"].flatMap { size -> CGFloat? in
+            let parts = size.split(separator: "x").compactMap { Double($0) }
+            return parts.count == 2 ? CGFloat(min(parts[0], parts[1])) : nil
+        }
+        guard let side = authored ?? node.style["width"]?.number.map({ CGFloat($0) }), side.isFinite, side > 0 else { return nil }
+        size = min(max(side, 20), 44)
+        text = ""
+        self.symbol = symbol
+        pictureNode = pictured?.id
+        picture = pictured?.raster?.image.image
+        natural = pictured?.raster?.image.naturalSize ?? .zero
+        fit = pictured?.style["object_fit"]?.string ?? "fill"
+        let empty: [Double] = [0, 0, 0, 0]
+        let ink = node.carriedChannels("text_color", dark: false) ?? [0, 0, 0, 1]
+        let inkDark = node.carriedChannels("text_color", dark: true) ?? [1, 1, 1, 1]
+        light = [empty, ink]; dark = [empty, inkDark]
+        corners = node.cornerSizes(in: CGRect(x: 0, y: 0, width: size, height: size))
+        glyphScale = 1
+        #if !os(macOS)
+        darkScheme = node.drawsDark
+        textSize = size * 0.42
+        textWeight = 500
+        let share = node.style["text_color"]?.tintAlpha
+        shares = [nil, share]
+        accents = [nil, share == nil ? nil : node.accent(below: barOwner ?? node)]
+        #endif
+    }
     // Joined by hand: interpolating an array goes through reflection, and
     // every batch builds each route's source.
     package var source: String {
         let rgba = { (c: [[Double]]) in c.map { $0.map { String($0) }.joined(separator: ",") }.joined(separator: ";") }
-        var source = "\(text)|\(symbol ?? "")|\(pictureNode.map(String.init) ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)"
+        var source = "\(text)|\(symbol ?? "")|\(pictureNode.map(String.init) ?? "")|\(picture.map { "\(ObjectIdentifier($0))" } ?? "")|\(fit)|\(rgba(light))|\(rgba(dark))|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(size)|\(glyphScale)"
         #if !os(macOS)
         source += "|\(darkScheme)|\(textSize)|\(textWeight)|\(shares.map { $0.map { String($0) } ?? "" }.joined(separator: ","))"
         source += "|\(accents.map { $0.map { "\(ObjectIdentifier($0))" } ?? "" }.joined(separator: ","))"
@@ -123,7 +165,7 @@ package struct BadgeFace: Equatable {
             }
             let ink = TextEngine.color(colours[1])
             // A palette colours a symbol; a path's template image is drawn through in the ink.
-            if let symbol = self.symbol, let glyph = FaceSymbol.image(symbol, points: self.size * 0.42).flatMap({
+            if let symbol = self.symbol, let glyph = FaceSymbol.image(symbol, points: self.size * glyphScale).flatMap({
                 FaceSymbol.isOriginal(symbol) ? $0 : FaceSymbol.isCustom(symbol) ? FaceSymbol.tinted($0, ink) : $0.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [ink]))
             }) {
                 glyph.draw(in: CGRect(x: (rect.width - glyph.size.width) / 2, y: (rect.height - glyph.size.height) / 2, width: glyph.size.width, height: glyph.size.height))
@@ -174,7 +216,7 @@ package struct BadgeFace: Equatable {
                 return
             }
             let ink = colour(1)
-            if let symbol, let source = FaceSymbol.image(symbol, points: size * 0.42, configuration: UIImage.SymbolConfiguration(pointSize: size * 0.42)) {
+            if let symbol, let source = FaceSymbol.image(symbol, points: size * glyphScale, configuration: UIImage.SymbolConfiguration(pointSize: size * glyphScale)) {
                 let glyph = FaceSymbol.isOriginal(symbol) ? source : source.withTintColor(ink, renderingMode: .alwaysOriginal)
                 glyph.draw(at: CGPoint(x: (rect.width - glyph.size.width) / 2, y: (rect.height - glyph.size.height) / 2))
             } else {

@@ -296,3 +296,32 @@ component App
         err.message
     );
 }
+
+/// A header's sized image is the title's mark, and a header the bar replaces
+/// is laid out as `display: none`: its authored points cross as
+/// `faceBoxSize`, where the bar draws it at that size. A page's image is laid
+/// out and needs none.
+#[test]
+fn a_headers_sized_image_carries_its_points() {
+    let src = "component App\n  view\n    column\n      header\n        row backgroundMaterial=\"glass\" height=44 display=\"flex\" flex-direction=\"row\"\n          image \"symbol:sf/checkmark.seal.fill\" width=32 height=32 testId=\"mark\"\n          text \"Studio\" role=\"heading\" aria-level=2\n      image \"symbol:sf/checkmark.seal.fill\" width=24 height=24 testId=\"page-mark\"\n";
+    let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+    let (host, first) = Host::boot(
+        &plan.encode(),
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        402.0,
+        874.0,
+    )
+    .unwrap();
+    let id = |t: &str| {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id
+    };
+    let mark = props_of(&first, id("mark")).expect("the mark is created with props");
+    assert_eq!(mark["faceBoxSize"], "32x32", "{first}");
+    let page = props_of(&first, id("page-mark")).expect("the page image is created with props");
+    assert!(
+        page.get("faceBoxSize").is_none(),
+        "a page's image is laid out: {first}"
+    );
+}

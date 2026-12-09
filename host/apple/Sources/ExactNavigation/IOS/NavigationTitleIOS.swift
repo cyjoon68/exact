@@ -30,6 +30,21 @@ struct HeaderTitle: Equatable {
     /// it below its route. Nil where it draws the bar's.
     let accent: UIColor?
     let avatar: BadgeFace?
+    /// The glass surface the heading's wrapper draws: the title view is then
+    /// a capsule of that material around the mark and the heading.
+    let pill: Pill?
+    struct Pill: Equatable {
+        let material: String
+        /// Its corners, top-left first, resolved against the bar's own title
+        /// height (a pill's radius is uniform in practice).
+        let corners: [CGSize]
+        /// Top, right, bottom, left.
+        let padding: [CGFloat]
+        let gap: CGFloat
+        var source: String {
+            "\(material)|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(padding)|\(gap)"
+        }
+    }
     let subtitle: String
     /// The nodes the title shows besides the heading: the avatar's box and
     /// the subtitle's text or glyph line (`HeaderShape.placed`).
@@ -104,14 +119,41 @@ struct HeaderTitle: Equatable {
             let text = node.drawnContent
             return text.unicodeScalars.allSatisfy(\.properties.isWhitespace) ? nil : text
         }
+        // A glass box between the heading and its route is the title's own
+        // surface: a hand-built screen's pill, which the title view draws as a
+        // capsule of that material rather than letting the bar paint it away.
+        let surface = chain.first { Materials.glass($0.props["backgroundMaterial"]) }
+        var pill: Pill?
+        if let surface {
+            func pad(_ name: String) -> CGFloat { CGFloat(surface.style[name]?.number ?? 0) }
+            // The bar owns its title's height (44); a percentage radius resolves
+            // against that square.
+            let side = CGRect(x: 0, y: 0, width: 44, height: 44)
+            pill = Pill(material: surface.props["backgroundMaterial"] ?? "glass",
+                        corners: surface.cornerSizes(in: side),
+                        padding: [pad("padding_top"), pad("padding_right"), pad("padding_bottom"), pad("padding_left")],
+                        gap: CGFloat(surface.style["column_gap"]?.number ?? 8))
+        }
+        // The pill's mark: a fixed-size image before the heading, drawn at the
+        // size the author gave it instead of as a glyph of the title's line.
+        let headingRow = heading.superview as? NodeView
+        var mark: NodeView?
+        if pill != nil, let row = headingRow {
+            for child in shown(row) {
+                if child === heading { break }
+                if apart.contains(where: { $0 === child }) { continue }
+                if child.kind == "image", BadgeFace(image: child, barOwner: barOwner) != nil { mark = child; break }
+            }
+        }
         var titleGlyphs: [TitleGlyph] = [], headingImages: [NodeView] = []
-        if let row = heading.superview as? NodeView, row.style["display"]?.string == "flex",
+        if let row = headingRow, row.style["display"]?.string == "flex",
            (row.style["flex_direction"]?.string ?? "row") == "row" {
             let children = shown(row).filter { child in !apart.contains { $0 === child } }
-            if children.allSatisfy({ $0 === heading || passive($0) && $0.kind == "image" && $0.faceSymbol != nil }) {
+            if children.allSatisfy({ $0 === heading || $0 === mark || passive($0) && $0.kind == "image" && $0.faceSymbol != nil }) {
                 var before = true
                 for child in children {
                     if child === heading { before = false; continue }
+                    if child === mark { continue }
                     guard let name = child.faceSymbol else { continue }
                     headingImages.append(child)
                     let tinted = child.ownColor("tint_color") != nil
@@ -180,7 +222,8 @@ struct HeaderTitle: Equatable {
                     continue
                 }
                 if wrapper != nil, !passed, avatar == nil, !heading.isDescendant(of: child),
-                   let face = BadgeFace(box: child, authored: true, barOwner: barOwner) {
+                   let face = BadgeFace(box: child, authored: true, barOwner: barOwner)
+                       ?? (pill != nil && child.kind == "image" ? BadgeFace(image: child, barOwner: barOwner) : nil) {
                     avatar = face; avatarNode = child; placed.append(child); continue
                 }
                 if passed, subtitle.isEmpty, let text = words(child) {
@@ -227,7 +270,7 @@ struct HeaderTitle: Equatable {
         let tracksOpacity = allOpacityNodes.contains { $0.wrote("opacity") || $0.wrote("animation") || $0.presentedOpacity < 0.999 }
         // A wrapper around the heading alone adds nothing to the title unless
         // it or its heading tracks opacity (LLP 1075.003 §9.10).
-        guard tap != nil || avatar != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty || tracksOpacity else { return nil }
+        guard tap != nil || avatar != nil || pill != nil || !subtitle.isEmpty || !titleGlyphs.isEmpty || tracksOpacity else { return nil }
         id = group.id
         testId = group.props["testId"]
         self.family = family
@@ -237,6 +280,7 @@ struct HeaderTitle: Equatable {
         font = heading.authoredTitleFont(over: .preferredFont(forTextStyle: .headline, compatibleWith: heading.traitCollection))
         accent = heading.ownColor("text_color")?.tintAlpha == nil ? nil : heading.accent(below: barOwner)
         self.avatar = avatar
+        self.pill = pill
         self.subtitle = subtitle
         self.placed = placed
         self.glyphs = glyphs
@@ -259,13 +303,13 @@ struct HeaderTitle: Equatable {
     var drawn: Bool {
         var subtitled = false
         if #available(iOS 26.0, *) { subtitled = true }
-        return avatar != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || !subtitled
+        return avatar != nil || pill != nil || tap != nil || !glyphs.isEmpty || !titleGlyphs.isEmpty || tracksOpacity || !subtitled
     }
 
     /// Everything the title is drawn and named from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
+        return "\(id):\(avatar?.source ?? ""):\(pill?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
         a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
@@ -346,6 +390,14 @@ final class HeaderTitleView: UIControl {
     /// keeps owning `self.alpha` and press highlight keeps owning `stack.alpha`.
     let content = UIView()
     private let stack = UIStackView(), texts = UIStackView()
+    /// The glass surface the group draws, when it is a pill: the capsule
+    /// behind the mark and the heading.
+    private var pill: HeaderTitle.Pill?
+    private let capsule = UIVisualEffectView()
+    private lazy var stackLeading = stack.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor)
+    private lazy var stackTrailing = stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor)
+    private lazy var stackTop = stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor)
+    private lazy var stackBottom = stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor)
     /// The avatar's box, its face's size: the image's own size is not to be
     /// trusted, as its dark variant from the asset came back at 1x and drew
     /// the avatar three times too large in dark mode.
@@ -379,14 +431,22 @@ final class HeaderTitleView: UIControl {
         NSLayoutConstraint.activate([avatarWidth, avatarHeight])
         content.isUserInteractionEnabled = false
         content.translatesAutoresizingMaskIntoConstraints = false
+        capsule.isUserInteractionEnabled = false
+        capsule.isHidden = true
+        capsule.translatesAutoresizingMaskIntoConstraints = false
+        capsule.layer.cornerCurve = .continuous
+        capsule.clipsToBounds = true
         stack.isUserInteractionEnabled = false
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
+        content.addSubview(capsule)
         content.addSubview(stack)
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: leadingAnchor), content.trailingAnchor.constraint(equalTo: trailingAnchor),
             content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
-            stack.leadingAnchor.constraint(greaterThanOrEqualTo: content.leadingAnchor), stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor),
+            capsule.leadingAnchor.constraint(equalTo: content.leadingAnchor), capsule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            capsule.topAnchor.constraint(equalTo: content.topAnchor), capsule.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            stackLeading, stackTrailing, stackTop, stackBottom,
             stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
         ])
         addTarget(self, action: #selector(pressed), for: .touchUpInside)
@@ -407,7 +467,24 @@ final class HeaderTitleView: UIControl {
 
     override var intrinsicContentSize: CGSize {
         let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        return CGSize(width: fitted.width, height: max(44, fitted.height))
+        guard let pill else { return CGSize(width: fitted.width, height: max(44, fitted.height)) }
+        let pad = pill.padding
+        return CGSize(width: fitted.width + pad[1] + pad[3],
+                      height: max(fitted.height + pad[0] + pad[2], 44))
+    }
+    /// The capsule's material: iOS 26's glass (interactive where a tap
+    /// presses it), the platform's thin blur before it, as a page's own box.
+    private static func pillEffect(_ material: String, interactive: Bool) -> UIVisualEffect {
+        if #available(iOS 26.0, tvOS 26.0, *) {
+            let glass = UIGlassEffect(style: material == "glass-clear" ? .clear : .regular)
+            glass.isInteractive = interactive
+            return glass
+        }
+        #if os(tvOS)
+        return UIBlurEffect(style: .regular)
+        #else
+        return UIBlurEffect(style: .systemUltraThinMaterial)
+        #endif
     }
     override var isHighlighted: Bool { didSet { stack.alpha = isHighlighted ? 0.5 : 1 } }
     /// Effective opacity currently drawn by the title's visible parts,
@@ -576,6 +653,25 @@ final class HeaderTitleView: UIControl {
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId
+        // The group's own surface, when it draws glass: a capsule around the
+        // mark and the heading, at the padding and height the author wrote.
+        pill = group.pill
+        capsule.isHidden = group.pill == nil
+        if let pill = group.pill {
+            capsule.effect = Self.pillEffect(pill.material, interactive: group.tap != nil)
+            capsule.layer.cornerRadius = pill.corners.first?.width ?? 0
+            stack.spacing = pill.gap
+            stackLeading.constant = pill.padding[3]
+            stackTrailing.constant = -pill.padding[1]
+            stackTop.constant = pill.padding[0]
+            stackBottom.constant = -pill.padding[2]
+        } else {
+            stack.spacing = 8
+            stackLeading.constant = 0
+            stackTrailing.constant = 0
+            stackTop.constant = 0
+            stackBottom.constant = 0
+        }
         refreshPresentedOpacity()
         invalidateIntrinsicContentSize()
     }
