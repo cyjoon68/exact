@@ -65,11 +65,21 @@ fn may_name_svg(file: &File) -> bool {
         .flat_map(|c| Node::walk(&c.view))
         .any(|node| match node {
             Node::Element {
-                tag, positional, ..
-            } if tag == "image" => match positional.first() {
-                Some(Expr::Str(source, _)) => svg_path(source).is_some(),
-                _ => true,
-            },
+                tag,
+                positional,
+                attrs,
+                ..
+            } if tag == "image" => {
+                let may_be_svg = |e: &Expr| match e {
+                    Expr::Str(source, _) => svg_path(source).is_some(),
+                    _ => true,
+                };
+                positional.first().is_none_or(may_be_svg)
+                    || attrs
+                        .iter()
+                        .filter(|a| a.name == "selected-image")
+                        .any(|a| may_be_svg(&a.value))
+            }
             _ => false,
         })
 }
@@ -112,6 +122,15 @@ fn sources<'a>(
         };
         if let Some(what) = what {
             sources.extend(positional.first().map(|e| (what, e)));
+        }
+        // A tab's selected picture is a file the app ships as its unselected one is.
+        if tag == "image" {
+            sources.extend(
+                attrs
+                    .iter()
+                    .filter(|a| a.name == "selected-image")
+                    .map(|a| ("image source", &a.value)),
+            );
         }
         if matches!(tag, "video" | "audio") {
             for a in attrs {

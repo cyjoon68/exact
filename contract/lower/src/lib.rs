@@ -1214,6 +1214,13 @@ impl<'a> Lowerer<'a> {
                 a.span,
             );
         }
+        if a.name == "selected-image" && tag != "image" {
+            return err(
+                "lower-attr-tag",
+                format!("`selected-image` belongs to `image`, not `{tag}`: it is the picture a tab bar draws for that image while its tab is selected"),
+                a.span,
+            );
+        }
         if a.name == "decoding" && tag != "image" {
             return err(
                 "lower-attr-tag",

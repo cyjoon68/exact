@@ -348,25 +348,28 @@ impl ImageSource<'_> {
 }
 
 /// The image files `plan` can load (Apple's `RasterLoader`): each `image`'s
-/// source but a `symbol:` icon, which loads no file (the empty source is
-/// loaded, and fails with an `error`), and a computed one for each Markdown atom's icons (`atomFaces`), whose
-/// record the plan builds.
+/// source and its `selected-image` but a `symbol:` icon, which loads no file
+/// (the empty source is loaded, and fails with an `error`), and a computed one
+/// for each Markdown atom's icons (`atomFaces`), whose record the plan builds.
 pub fn image_sources(plan: &Plan) -> Vec<ImageSource<'_>> {
     let mut sources = Vec::new();
     for node in plan.nodes.iter() {
         if NodeType::from_wire(node.node_type) != Some(NodeType::Image) {
             continue;
         }
-        let source = node
-            .bindings
-            .iter()
-            .map(|b| plan.binding(b))
-            .find(|b| b.kind == BindingKind::Prop && b.id == PropId::ImageSource as u16);
-        let Some(source) = source else { continue };
-        match constant_str(plan, plan.code(source.expr)) {
-            Some(s) if s.starts_with("symbol:") => {}
-            Some(s) => sources.push(ImageSource::Literal(s)),
-            None => sources.push(ImageSource::Computed),
+        // A tab's selected picture (`selected-image`) is a file the host loads as its own is.
+        for id in [PropId::ImageSource, PropId::SelectedImage] {
+            let source = node
+                .bindings
+                .iter()
+                .map(|b| plan.binding(b))
+                .find(|b| b.kind == BindingKind::Prop && b.id == id as u16);
+            let Some(source) = source else { continue };
+            match constant_str(plan, plan.code(source.expr)) {
+                Some(s) if s.starts_with("symbol:") => {}
+                Some(s) => sources.push(ImageSource::Literal(s)),
+                None => sources.push(ImageSource::Computed),
+            }
         }
     }
     if binds(plan, BindingKind::Prop, PropId::AtomFaces as u16) {
