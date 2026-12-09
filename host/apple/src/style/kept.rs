@@ -10,8 +10,9 @@ use exact_kernel::{BoxSizing, NodeRef, NodeType, PropId, StyleId, StyleMask};
 /// box (a status dot) and an authored `column-gap`, since a header the bar
 /// replaces is laid out as `display: none` and gives them no frame; and an
 /// authored `min-height`, which a list row that UIKit's cell configuration
-/// sizes keeps. Read off the node alone, as `faceBoxSize` is, so a box moved
-/// into a header needs nothing recomputed. Authored rows only: few nodes
+/// sizes keeps. Read off the node alone, so a box moved into a header needs
+/// nothing recomputed (an image's `faceBoxSize` reads its ancestors, and
+/// re-emits when it arrives under a new parent). Authored rows only: few nodes
 /// have a dot's size or a gap; any authored `min-height` crosses, `0` too.
 pub(super) fn kept_geometry(node: &NodeRef<'_>) -> StyleMask {
     let size = StyleMask::of(StyleId::Width).union(StyleMask::of(StyleId::Height));

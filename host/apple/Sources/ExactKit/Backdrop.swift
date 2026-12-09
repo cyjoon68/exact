@@ -143,7 +143,7 @@ enum BackdropOperation: Equatable {
 extension NodeView {
     /// Its `-exact-glass-tint` in its colour scheme, nil where unset: the
     /// tint of its glass material (`UIGlassEffect`, `NSGlassEffectView`).
-    var glassTint: CGColor? { cgColor("glass_tint") }
+    package var glassTint: CGColor? { cgColor("glass_tint") }
 
     var backdropOperations: [BackdropOperation] {
         style["backdrop_filter"]?.array?.compactMap(BackdropOperation.init) ?? []
@@ -287,7 +287,7 @@ extension NodeView {
 
     /// Whether its glass reacts to a touch (`UIGlassEffect.isInteractive`):
     /// its `glassInteractive`, else whether it can be pressed now.
-    var glassInteracts: Bool {
+    package var glassInteracts: Bool {
         props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled)
     }
 

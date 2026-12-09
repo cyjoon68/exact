@@ -820,6 +820,17 @@ impl<D: DataSource> Host<D> {
                 // ancestor made a new row's mount quadratic in its depth.
                 if !previous.contains(child) && !batch.creates(*child) {
                     self.queue_layout_subtree(*child);
+                    // An image's `faceBoxSize` is read from its ancestors (only
+                    // a header's image carries one), so one that arrives under a
+                    // new parent re-reads it even when its own row did not change.
+                    let arrived = self.runner.kernel().node(*child);
+                    if arrived
+                        .as_ref()
+                        .is_some_and(|n| n.node_type == NodeType::Image)
+                    {
+                        let stamp = arrived.and_then(|n| n.paragraph_stamp());
+                        self.update_node(*child, stamp, batch);
+                    }
                 }
             }
         }

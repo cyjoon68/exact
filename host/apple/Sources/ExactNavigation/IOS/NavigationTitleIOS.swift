@@ -41,8 +41,16 @@ struct HeaderTitle: Equatable {
         /// Top, right, bottom, left.
         let padding: [CGFloat]
         let gap: CGFloat
+        /// The author's `glass-tint` as resolved RGBA channels, carried to
+        /// the glass effect. Channels, not a `UIColor`: one built afresh each
+        /// projection would never compare equal, relaying the bar out every
+        /// batch.
+        let tint: [Double]?
+        /// Whether the glass reacts to a touch (`glassInteractive`), as the
+        /// surface itself answers it.
+        let interactive: Bool
         var source: String {
-            "\(material)|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(padding)|\(gap)"
+            "\(material)|\(corners.map { "\($0.width)x\($0.height)" }.joined(separator: ","))|\(padding)|\(gap)|\(tint.map { $0.map { String($0) }.joined(separator: ",") } ?? "")|\(interactive)"
         }
     }
     let subtitle: String
@@ -132,7 +140,14 @@ struct HeaderTitle: Equatable {
             pill = Pill(material: surface.props["backgroundMaterial"] ?? "glass",
                         corners: surface.cornerSizes(in: side),
                         padding: [pad("padding_top"), pad("padding_right"), pad("padding_bottom"), pad("padding_left")],
-                        gap: CGFloat(surface.style["column_gap"]?.number ?? 8))
+                        gap: CGFloat(surface.style["column_gap"]?.number ?? 8),
+                        tint: surface.glassTint.flatMap { cg in
+                            let colour = UIColor(cgColor: cg)
+                            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+                            return colour.getRed(&r, green: &g, blue: &b, alpha: &a)
+                                ? [Double(r), Double(g), Double(b), Double(a)] : nil
+                        },
+                        interactive: surface.glassInteracts)
         }
         // The pill's mark: a fixed-size image before the heading, drawn at the
         // size the author gave it instead of as a glyph of the title's line.
@@ -398,11 +413,22 @@ final class HeaderTitleView: UIControl {
     private lazy var stackTrailing = stack.trailingAnchor.constraint(lessThanOrEqualTo: content.trailingAnchor)
     private lazy var stackTop = stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor)
     private lazy var stackBottom = stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor)
+    private lazy var stackCenterX = stack.centerXAnchor.constraint(equalTo: content.centerXAnchor)
+    private lazy var stackCenterY = stack.centerYAnchor.constraint(equalTo: content.centerYAnchor)
+    /// A pill's authored padding is physical: CSS's `padding-left` is the left
+    /// edge in every direction. The stack is pinned by those edges rather than
+    /// centred, so `0 14px 0 6px` is 6 on the left in RTL too.
+    private lazy var pillLeft = stack.leftAnchor.constraint(equalTo: content.leftAnchor)
+    private lazy var pillRight = stack.rightAnchor.constraint(equalTo: content.rightAnchor)
+    private lazy var pillTop = stack.topAnchor.constraint(equalTo: content.topAnchor)
+    private lazy var pillBottom = stack.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+    /// Whether the stack is pinned by a pill's padding instead of centred.
+    private var pillPinned = false
     /// The avatar's box, its face's size: the image's own size is not to be
     /// trusted, as its dark variant from the asset came back at 1x and drew
     /// the avatar three times too large in dark mode.
-    private lazy var avatarWidth = avatar.widthAnchor.constraint(equalToConstant: BadgeFace.size)
-    private lazy var avatarHeight = avatar.heightAnchor.constraint(equalToConstant: BadgeFace.size)
+    private lazy var avatarWidth = avatar.widthAnchor.constraint(equalToConstant: BadgeFace.edge)
+    private lazy var avatarHeight = avatar.heightAnchor.constraint(equalToConstant: BadgeFace.edge)
 
     /// The theme's `secondary-label` on the subtitle, set again when a live
     /// edit moves the roles (LLP 1121 stage 5).
@@ -446,8 +472,7 @@ final class HeaderTitleView: UIControl {
             content.topAnchor.constraint(equalTo: topAnchor), content.bottomAnchor.constraint(equalTo: bottomAnchor),
             capsule.leadingAnchor.constraint(equalTo: content.leadingAnchor), capsule.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             capsule.topAnchor.constraint(equalTo: content.topAnchor), capsule.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            stackLeading, stackTrailing, stackTop, stackBottom,
-            stack.centerXAnchor.constraint(equalTo: content.centerXAnchor), stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            stackLeading, stackTrailing, stackTop, stackBottom, stackCenterX, stackCenterY,
         ])
         addTarget(self, action: #selector(pressed), for: .touchUpInside)
         // Symbols are sized from their line's font: rebuild them and resolve
@@ -472,12 +497,31 @@ final class HeaderTitleView: UIControl {
         return CGSize(width: fitted.width + pad[1] + pad[3],
                       height: max(fitted.height + pad[0] + pad[2], 44))
     }
-    /// The capsule's material: iOS 26's glass (interactive where a tap
-    /// presses it), the platform's thin blur before it, as a page's own box.
-    private static func pillEffect(_ material: String, interactive: Bool) -> UIVisualEffect {
+    /// Pins the stack to the pill's four physical padding edges, or centres it
+    /// in the title when there is no pill.
+    private func pinStack(_ pill: HeaderTitle.Pill?) {
+        if pillPinned != (pill != nil) {
+            pillPinned = pill != nil
+            NSLayoutConstraint.deactivate(pillPinned
+                ? [stackLeading, stackTrailing, stackTop, stackBottom, stackCenterX, stackCenterY]
+                : [pillLeft, pillRight, pillTop, pillBottom])
+            NSLayoutConstraint.activate(pillPinned
+                ? [pillLeft, pillRight, pillTop, pillBottom]
+                : [stackLeading, stackTrailing, stackTop, stackBottom, stackCenterX, stackCenterY])
+        }
+        guard let pill else { return }
+        pillLeft.constant = pill.padding[3]
+        pillRight.constant = -pill.padding[1]
+        pillTop.constant = pill.padding[0]
+        pillBottom.constant = -pill.padding[2]
+    }
+    /// The capsule's material: iOS 26's glass at the author's tint and
+    /// interactivity, the platform's thin blur before it, as a page's own box.
+    private static func pillEffect(_ pill: HeaderTitle.Pill) -> UIVisualEffect {
         if #available(iOS 26.0, tvOS 26.0, *) {
-            let glass = UIGlassEffect(style: material == "glass-clear" ? .clear : .regular)
-            glass.isInteractive = interactive
+            let glass = UIGlassEffect(style: pill.material == "glass-clear" ? .clear : .regular)
+            glass.isInteractive = pill.interactive
+            glass.tintColor = pill.tint.map { TextEngine.color($0) }
             return glass
         }
         #if os(tvOS)
@@ -633,8 +677,8 @@ final class HeaderTitleView: UIControl {
         #endif
         drawAvatar()
         avatar.isHidden = group.avatar == nil
-        avatarWidth.constant = group.avatar?.size ?? 0
-        avatarHeight.constant = group.avatar?.size ?? 0
+        avatarWidth.constant = group.avatar?.size.width ?? 0
+        avatarHeight.constant = group.avatar?.size.height ?? 0
         let base = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: traitCollection)
         title.font = group.heading.authoredTitleFont(over: base) ?? base
         #if os(iOS)
@@ -658,20 +702,18 @@ final class HeaderTitleView: UIControl {
         pill = group.pill
         capsule.isHidden = group.pill == nil
         if let pill = group.pill {
-            capsule.effect = Self.pillEffect(pill.material, interactive: group.tap != nil)
-            capsule.layer.cornerRadius = pill.corners.first?.width ?? 0
+            capsule.effect = Self.pillEffect(pill)
+            let radius = pill.corners.first?.width ?? 0
+            if #available(iOS 26.0, tvOS 26.0, *) {
+                capsule.cornerConfiguration = .corners(radius: .fixed(Double(radius)))
+            } else {
+                capsule.layer.cornerRadius = radius
+            }
             stack.spacing = pill.gap
-            stackLeading.constant = pill.padding[3]
-            stackTrailing.constant = -pill.padding[1]
-            stackTop.constant = pill.padding[0]
-            stackBottom.constant = -pill.padding[2]
         } else {
             stack.spacing = 8
-            stackLeading.constant = 0
-            stackTrailing.constant = 0
-            stackTop.constant = 0
-            stackBottom.constant = 0
         }
+        pinStack(group.pill)
         refreshPresentedOpacity()
         invalidateIntrinsicContentSize()
     }

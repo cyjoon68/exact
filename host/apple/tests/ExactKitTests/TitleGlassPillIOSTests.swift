@@ -34,7 +34,7 @@ final class TitleGlassPillIOSTests: XCTestCase {
         XCTAssertEqual(pill.padding, [0, 14, 0, 6])
         XCTAssertEqual(pill.gap, 8)
         let mark = try XCTUnwrap(group.avatar, "the sized image before the heading is the mark")
-        XCTAssertEqual(mark.size, 32)
+        XCTAssertEqual(mark.size, CGSize(width: 32, height: 32))
         XCTAssertTrue(group.titleGlyphs.isEmpty, "the mark is the avatar, not a glyph of the title's line")
         XCTAssertTrue(group.placed.contains { $0.props["testId"] == "title-mark" }, "the bar stands for the mark")
         let row = try XCTUnwrap(p.views.values.first { $0.props["testId"] == "title-pill" })
@@ -53,13 +53,26 @@ final class TitleGlassPillIOSTests: XCTestCase {
         let capsule = try XCTUnwrap(descendants(of: view).compactMap { $0 as? UIVisualEffectView }.first,
                                     "the glass capsule behind the mark and the words")
         XCTAssertFalse(capsule.isHidden)
-        XCTAssertEqual(capsule.layer.cornerRadius, 22, accuracy: 0.5, "the authored radius")
         XCTAssertEqual(capsule.bounds.height, view.bounds.height, accuracy: 0.5, "the capsule fills the title")
         if #available(iOS 26.0, *) {
-            XCTAssertTrue(capsule.effect is UIGlassEffect, "the platform's glass on iOS 26")
+            let glass = try XCTUnwrap(capsule.effect as? UIGlassEffect, "the platform's glass on iOS 26")
+            XCTAssertTrue(glass.isInteractive, "the pill presses its row")
+            XCTAssertNil(glass.tintColor, "no authored glass tint")
+        } else {
+            XCTAssertEqual(capsule.layer.cornerRadius, 22, accuracy: 0.5, "the authored radius")
         }
+        // The authored padding is physical: `padding="0 14px 0 6px"` is 6 on
+        // the left and 14 on the right, whatever the direction.
+        let stack = try XCTUnwrap(view.avatar.superview as? UIStackView, "the mark's stack")
+        let laid = stack.convert(stack.bounds, to: view)
+        let capsuleFrame = capsule.convert(capsule.bounds, to: view)
+        XCTAssertEqual(laid.minX - capsuleFrame.minX, 6, accuracy: 0.5, "padding-left")
+        XCTAssertEqual(capsuleFrame.maxX - laid.maxX, 14, accuracy: 0.5, "padding-right")
         XCTAssertEqual(view.accessibilityLabel, "Studio")
         XCTAssertTrue(view.isEnabled, "the pill presses its row")
+        XCTAssertEqual(taps(session), 0, "no tap yet")
+        view.sendActions(for: .touchUpInside)
+        waitFor("the title's tap reaches its row") { taps(session) == 1 }
         XCTAssertTrue(try XCTUnwrap(p.views.values.first { $0.props["testId"] == "header-home" }).isHidden,
                       "the authored header is still the bar's")
     }
@@ -86,6 +99,27 @@ final class TitleGlassPillIOSTests: XCTestCase {
         XCTAssertEqual(group.titleGlyphs.map(\.name), ["checkmark.seal.fill"])
     }
 
+    /// A mark keeps both authored points: a symbol wider than it is tall is
+    /// drawn at 40 by 20, not squashed to their smaller side.
+    func testANonSquareMarkKeepsItsAuthoredWidthAndHeight() throws {
+        let session = ExactApp.shared.makeSession(label: "mark-size-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let row = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        let mark = NodeView(id: 4, kind: "image", presenter: p)
+        row.props = ["backgroundMaterial": "glass"]
+        row.applyStyle(["display": "flex", "flex_direction": "row"])
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        mark.props = ["imageSource": "symbol:wordmark", "symbolName": "wordmark", "faceBoxSize": "40x20"]
+        header.addSubview(row); row.addSubview(mark); row.addSubview(heading)
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertNotNil(group.pill)
+        XCTAssertEqual(try XCTUnwrap(group.avatar, "the sized symbol at the pill's head").size,
+                       CGSize(width: 40, height: 20))
+    }
+
     /// The fixture booted in a window of a phone's size, its first route shown.
     private func boot() throws -> ExactSession {
         let session = ExactApp.shared.makeSession(label: "title-glass-pill-\(UUID().uuidString)")
@@ -103,6 +137,13 @@ final class TitleGlassPillIOSTests: XCTestCase {
         view.layoutIfNeeded()
         waitFor("the first route") { session.presenter.navigationHost.primaryNavigation?.topViewController is RouteController }
         return session
+    }
+
+    /// The authored `taps` slot the title's press counts.
+    private func taps(_ session: ExactSession) -> Int {
+        let text = session.agent(#"{"op":"state"}"#)
+        guard let json = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any] else { return 0 }
+        return (json["slots"] as? [String: Any])?["taps"] as? Int ?? json["taps"] as? Int ?? 0
     }
 
     private func descendants(of view: UIView) -> [UIView] {
