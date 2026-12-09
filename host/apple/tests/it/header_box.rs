@@ -155,11 +155,12 @@ fn an_image_inside_a_moved_row_re_reads_its_face_size() {
     );
     let go = id(&host, "go");
     let into = host.dispatch_at(go, Event::Press, 0.0);
-    let sized = props_of(&into, icon).expect("the icon re-reads its face size");
-    assert_eq!(
-        sized["faceBoxSize"], "20x20",
-        "moved into the header: {into}"
-    );
+    let v: serde_json::Value = serde_json::from_str(&into).unwrap();
+    let sized =
+        v["ops"].as_array().unwrap().iter().any(|op| {
+            op["op"] == "props" && op["id"] == icon && op["set"]["faceBoxSize"] == "20x20"
+        });
+    assert!(sized, "moved into the header: {into}");
     let out = host.dispatch_at(go, Event::Press, 0.0);
     let v: serde_json::Value = serde_json::from_str(&out).unwrap();
     let cleared = v["ops"].as_array().unwrap().iter().any(|op| {
