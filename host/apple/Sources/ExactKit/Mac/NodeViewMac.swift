@@ -28,7 +28,10 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var needsTeardownForget = false
     func setToolTip(_ tip: String?) {
         guard tip != nil || hasToolTip else { return }
-        if toolTip != tip { toolTip = tip }
+        if toolTip != tip {
+            toolTip = tip
+            if tip != nil, !lastAccessibilityWrite.helpInitialized { setAccessibilityHelp(accessibleDescription); lastAccessibilityWrite.help = accessibleDescription; lastAccessibilityWrite.helpInitialized = true }
+        }
         hasToolTip = tip != nil
     }
     var paintGhost = false
@@ -50,7 +53,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var svgPressed: UInt32?
     /// Its button went down as a Control-click's context click (X85).
     var contextClicked = false
-    var cachedTextSpec: Spec? { didSet { cachedTextHeadroom = nil; if cachedTextSpec == nil { cachedTextSpecKey = nil; cachedNeedsTint = nil } } }
+    var cachedTextSpec: Spec? { didSet { cachedTextHeadroom = nil; textSmallCache = nil; if cachedTextSpec == nil { cachedTextSpecKey = nil; cachedNeedsTint = nil } } }
     var cachedTextSpecKey: TextSpecKey?
     var cachedSpecTemplate: (spec: Spec, key: TextSpecKey, epoch: UInt32, global: UInt64)?
     var textStyleEpoch: UInt32 = 0
@@ -67,10 +70,11 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var textRasterOverflowLayer: CALayer?
     var textRasterKey: TextRasterKey?
     var textRasterNamespace: Int?
-    var textRasterReady = false
-    var textRasterFailed = false
-    var textRasterPending = false
-    var textRasterUsesStrips = false
+    var textRasterReady = false, textRasterFailed = false, textRasterPending = false, textRasterUsesStrips = false
+    var hadHDRColorRange = false, hasAppliedTransform = false
+    var lastPaintScale: CGFloat = 0, lastPaintDark: Bool?
+    var lastBackingProps: (scale: CGFloat, layerScale: CGFloat, colorSpace: NSColorSpace?) = (0, 0, nil)
+    var textSmallCache: (size: CGSize, scale: CGFloat, mount: UInt64, style: UInt32, small: Bool)?
     /// The node this one was last mounted under (`prepareToMount(under:)`),
     /// which `inKeptRow` asks; nil where a mount named none, and once the
     /// node leaves its container.
@@ -86,13 +90,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     var nativeActiveRefusals: [String: String] = [:]
     package var style: NodeStyle = [:] {
         didSet {
-            textStyleEpoch &+= 1
-            if oldValue["text_decoration_line"] != style["text_decoration_line"]
-                || oldValue["text_decoration_style"] != style["text_decoration_style"]
-                || oldValue["text_decoration_color"] != style["text_decoration_color"]
-                || oldValue["text_decoration_thickness"] != style["text_decoration_thickness"] {
-                Self.textTemplateEpoch &+= 1
-            }
+            textStyleEpoch &+= 1; cachedTextHeadroom = nil
+            noteStyleCounts(from: oldValue)
             if oldValue["display"] != style["display"] { Self.scrollLayoutEpoch &+= 1 }
         }
     }
@@ -138,7 +137,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         }
     }
     package var clipPath: CGPath?, clipRule = CGPathFillRule.winding
-    package var handlers: Set<String> = [] { didSet { video?.update(); if handlers.contains("hover") != oldValue.contains("hover") || handlers.contains("pointermove") != oldValue.contains("pointermove") { syncHoverTracking() }; if handlers.intersection(FileDrag.events) != oldValue.intersection(FileDrag.events) { syncDropTypes() }; syncDisabledLook() } } // the media events the player reports; a hover handler's tracking area; a drop handler's dragged types; a disabled pressable's look
+    package var handlers: Set<String> = [] { didSet { video?.update(); if handlers.contains("hover") != oldValue.contains("hover") || handlers.contains("pointermove") != oldValue.contains("pointermove") { syncHoverTracking() }; if handlers.intersection(FileDrag.events) != oldValue.intersection(FileDrag.events) { syncDropTypes() }; if !held { presenter?.dragIndex.note(self) }; syncDisabledLook() } } // the media events the player reports; a hover handler's tracking area; a drop handler's dragged types; a disabled pressable's look
     var translatePx = CGPoint.zero, translatePercent = CGPoint.zero // `translate`: its lengths, and its percentages of the box (chess diary #4)
     var layoutOffset = CGPoint.zero, layoutResize = CGSize.zero // layout*: the box layout moved it from, and its surface's size from the laid-out one (LLP 1063)
     var surface: SurfaceLayer? { didSet { layerPaintCache = nil } } // its surface at a layout transition's size (`Surface.swift`)
@@ -188,7 +187,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// raster, symbol, surface).
     var layerPaintCache: Bool?
     /// What the host last wrote to AppKit accessibility (props and form state).
-    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var roleDescription: String?; var formInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
+    struct AccessibilityWrite: Equatable { var actionGroup = false; var enabled = true; var identifier: String?; var label: String?; var hasButtonName = false; var help: String?; var required = false; var roleDescription: String?; var formInitialized = false; var helpInitialized = false; var expanded: Bool?; var expandedInitialized = false; var text: TextAccessibilityWrite? }
     var hadFormActionRefs = false
     var lastAccessibilityWrite = AccessibilityWrite()
     var boxGradient: CAGradientLayer?
@@ -261,7 +260,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     /// An image node's picture, once loaded (decoded off the main thread),
     /// the source it came from, and which load is current: a completion
     /// from an older load, or for a view that was destroyed, is dropped.
-    var symbolView: NSImageView? { didSet { layerPaintCache = nil } }
+    var symbolView: NSImageView? { didSet { layerPaintCache = nil; if (oldValue != nil) != (symbolView != nil) { presenter?.symbolNodeCount += symbolView != nil ? 1 : -1 } } }
     /// A template path's leaf instead of `symbolView` (IconShapeMac.swift).
     var symbolShape: IconShapeView? { didSet { layerPaintCache = nil } }
     /// Whether a symbol's leaf, either kind, is in this node.
@@ -641,9 +640,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         destroyEmbedded()
         web = nil
         glassFollower?.removeFromSuperlayer(); glassFollower = nil
+        releaseStyleCounts()
+        untrackCanvasOverlay(); setPlacedTracked(false); presenter?.dragIndex.registeredNodes.remove(id)
         keepHold()
         presenter = nil
     }
+    deinit { untrackCanvasOverlay(); setPlacedTracked(false) }
 
     init(id: UInt32, kind: String, presenter: Presenter) {
         self.id = id
@@ -663,7 +665,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             o.autoresizingMask = [.width, .height]
             addSubview(o)
             overlay = o
-            Self.canvasOverlays.add(o)
+            trackCanvasOverlay(o)
         }
         if kind == "textarea" { makeTextArea() }
         if kind == "input" {
@@ -710,8 +712,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     private func notePlacement(wasPlaced: Bool) {
         let placed = placement != nil || placementHidden
         guard placed != wasPlaced else { return }
-        if placed { Self.placedViews.add(self) }
-        else { Self.placedViews.remove(self) }
+        setPlacedTracked(placed)
     }
 
     /// A window point in this node's own coordinates: AppKit's conversion,
@@ -951,6 +952,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     // Empty container layers carry geometry and children, with no bitmap.
     private(set) var hasBoxPaint = false
+    var hasReachState = false, hasBackgroundClipText = false
     package override var wantsUpdateLayer: Bool {
         if let readerParagraph, readerParagraph.hasPixels {
             return !hasBoxPaint && !Capture.capturing && canvasAbove == nil
@@ -1044,6 +1046,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             || number("border_width_right", uniformBorder) > 0
             || number("border_width_bottom", uniformBorder) > 0
             || number("border_width_left", uniformBorder) > 0
+        hasBackgroundClipText = s["background_clip"]?.string == "text"
         layerContentsRedrawPolicy = kind != "text" && wantsUpdateLayer ? .onSetNeedsDisplay : .duringViewResize
         updateSymbol()
         (clipPath, clipRule) = (ClipPath.path(s["clip_path"], size: laidOutBox.size), ClipPath.rule(s["clip_path"]))
@@ -1227,12 +1230,12 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         if superview == nil {
             if pressed { pressed = false }
             boxFilter?.remove()
-            if mountParent != nil { mountParent = nil; NodeView.mountEpoch &+= 1 }
+            if mountParent != nil { mountParent = nil; if presenter?.hasRenewedLists == true { NodeView.mountEpoch &+= 1 } }
         } else if boxFilter != nil { renderFilter() }
         paintOrderMoved()
         syncDisabledLook() // a list's row is known by where it is mounted (PressLookMac.swift)
         if superview != nil { refreshMovedFieldDecorations() }
-        if window != nil { retintSubtree() } // and its tint by what is above it (NodeColorMac.swift)
+        if window != nil, (presenter?.accentNodeCount ?? 1 > 0 || tintSource != nil) { retintSubtree() } // and its tint by what is above it (NodeColorMac.swift)
     }
 
     /// `overflow: hidden` clips to the rounded corners: one radius rides the
@@ -1285,15 +1288,14 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
         // A plain container's detachment moves no NodeView's superview.
         pressMoves &+= 1
         if window == nil { holdPresenter?.mouseChain.bubbledPress?.cancel(in: self) }
-        if window != nil {
-            presenter?.session?.rasters?.affected(under: self)
-            presenter?.session?.rasters?.destinationsChanged(under: self)
-            retint()
-            if layerBoxEligible && hasBoxPaint { layerPaintCache = nil; needsDisplay = true }
+        presenter?.session?.rasters?.viewMovedToWindow(self)
+        if let win = window {
+            if presenter?.accentNodeCount ?? 1 > 0 || tintSource != nil || style["text_decoration_line"] != nil || showsFocusRingLayer { retint() }
+            syncWindowPaintCache(win)
             if let holder = frameHolder, hasBoxPaint { holder.markContentNeedsDisplay() }
             if web != nil { syncWebObscured() }
             if kind == "native", let terms = presenter?.ownerTerms.nativeTerms[id] { presenter?.session?.natives.syncSafeArea(self, terms: terms) }
-        } else { presenter?.session?.rasters?.leftScreen() }
+        }
         glassFollower?.follow() // its display link runs only in a window (`GlassGeometryMac.swift`)
         presenter?.transformGeometry.changed()
         presenter?.videoVisibility?.changed()
@@ -1303,6 +1305,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
 
     package override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        guard backingPropertiesChanged() else { return }
         if textRaster != nil || isParagraph {
             invalidateText()
             needsDisplay = true

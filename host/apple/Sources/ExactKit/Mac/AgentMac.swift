@@ -107,7 +107,7 @@ extension Agent {
         // A modal route in its sheet goes back as its stack does (`agentBack`).
         if let dialog = presenter.dialogs.active, !presenter.dialogs.routeActive {
             guard dialog.props["closedby"] != "none" else { return backReply(("dialog", "its closedby is \"none\"")) }
-            presenter.dialogs.close(dialog)
+            _ = presenter.dialogs.dismiss(dialog)
             return backReply(("dialog", ""))
         }
         return backReply(presenter.navigation.agentBack())
@@ -583,6 +583,7 @@ extension Agent {
             contact = p
             #if EXACT_INSPECT
             // A native button tracks its own contact, and AppKit leaves it out of the region.
+            presenter.titleBarRegions.flushForInspection(in: win)
             contactMovesWindow = button == nil && TitleBarAreaMac.windowServerMoves(win, at: toWindow(p))
             #endif
             send(.leftMouseDown, p)
@@ -596,7 +597,7 @@ extension Agent {
             if contactMovesWindow {
                 presenter.endPresses(in: contactWindow)
                 return ["refused": "window-drag",
-                        "error": "the contact went down under the window's title bar, where a person's drag moves the window and no node follows it. Put what takes a drag below the title bar"]
+                        "error": "the contact went down under the window's title bar, where a person's drag moves the window and no node follows it. Mark the box app-region=\"no-drag\" or put what takes a drag below the title bar"]
             }
             #endif
             let ms = max(0, req["ms"] as? Double ?? 0)

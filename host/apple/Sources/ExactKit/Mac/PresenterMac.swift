@@ -37,6 +37,9 @@ package final class Presenter {
     var planDragTypes: [String]?
     /// Each node's `dropAccept` and `dropReject` as last logged, so that a bound refusal is logged once per change (LLP 1094.002 D2)
     var loggedDropRuleProps: [UInt32: (String?, String?)] = [:]
+    var dragIndex = DragDestinationIndex()
+    var hasRenewedLists = false
+    var decoratedNodeCount = 0, accentNodeCount = 0, symbolNodeCount = 0
     package var views: [UInt32: NodeView] = [:]
     /// The page viewport's programmatic element reveal, while AppKit owns its interpolation.
     var pageElementAnimation: UUID?
@@ -55,6 +58,7 @@ package final class Presenter {
     /// A view's props were written (`NodeView.props`' own observer).
     func propsChanged(_ view: NodeView) {
         chrome.note(view.id, props: view.props)
+        if !view.held { dragIndex.note(view) }
         AriaCarriers.note(view, of: self)
         if view.disabled { view.showFieldFocus(false) }
         view.syncDisabledLook()
@@ -161,6 +165,7 @@ package final class Presenter {
     package internal(set) lazy var elements: any ElementHatching = NativeModuleLink.makeElements?(self) ?? NoElementHatches()
     package lazy var shortcuts = ShortcutHost(presenter: self)
     package lazy var toolbar = WindowToolbarHost(self)
+    package lazy var titleBarRegions = TitleBarRegionsHost(self)
     /// What native presentations cover of boxes (LLP 1115.002 D8.1, CoversMac.swift).
     package lazy var covers = HostCovers(self)
     lazy var statusItems = StatusItemHost(self)
@@ -380,44 +385,6 @@ package final class Presenter {
     private var pumpSchedule = PumpSchedule()
     private var pumpScreen: UInt32?
     var refreshInterval: TimeInterval { pumpSchedule.refreshInterval }
-    /// Scroll notifications can arrive repeatedly before the next refresh.
-    /// One queued turn leaves AppKit's synchronizer first; the display link
-    /// remains the fallback when notifications stop. Tokens retire old turns
-    /// without allowing them to consume a new session's pending work.
-    struct PumpSchedule {
-        private(set) var refreshInterval: TimeInterval = 1.0 / 60
-        private var queued: UInt64?
-        private var serial: UInt64 = 0
-        private var lastPostSyncSlice: TimeInterval?
-
-        mutating func updateInterval(_ interval: TimeInterval) {
-            if interval.isFinite && interval > 0 { refreshInterval = interval }
-        }
-        private func recentPostSyncSlice(at time: TimeInterval) -> Bool {
-            lastPostSyncSlice.map { time - $0 < refreshInterval * 0.75 } ?? false
-        }
-        mutating func queuePostSync(at time: TimeInterval) -> UInt64? {
-            guard queued == nil, !recentPostSyncSlice(at: time) else { return nil }
-            serial &+= 1
-            queued = serial
-            return serial
-        }
-        mutating func takePostSync(_ token: UInt64, at time: TimeInterval) -> Bool {
-            guard queued == token else { return false }
-            queued = nil
-            lastPostSyncSlice = time
-            return true
-        }
-        mutating func takeDisplayLink(interval: TimeInterval, at time: TimeInterval) -> Bool {
-            updateInterval(interval)
-            return queued == nil && !recentPostSyncSlice(at: time)
-        }
-        mutating func cancel() {
-            queued = nil
-            // Emptying or settling the pump cancels its queued turn, but
-            // fresh work in this same frame still shares the slice allowance.
-        }
-    }
     static func listSliceBudget(_ interval: TimeInterval) -> TimeInterval {
         min(0.004, max(0.001, interval * 0.24))
     }
@@ -495,8 +462,9 @@ package final class Presenter {
             let started = CACurrentMediaTime()
             let fits = (listFillCosts[id] ?? ListFillCost()).rows(within: deadline - started)
             let needed = collections.rowsToCover(id, ahead: CGFloat(listVelocity(id) * leadTime(id)))
-            let created = collections.fillSlice(id, limit: max(1, fits, needed))
-            listFillCosts[id, default: ListFillCost()].record(seconds: CACurrentMediaTime() - started, rows: created)
+            let limit = max(1, fits, needed)
+            let created = collections.fillSlice(id, limit: limit)
+            listFillCosts[id, default: ListFillCost()].record(seconds: CACurrentMediaTime() - started, rows: created, requested: limit)
         }
     }
 
@@ -541,11 +509,13 @@ package final class Presenter {
     }
 
     /// After a batch: paint what is visible now, admit the rest over frames.
-    private func batchApplied(revealed: Bool) {
+    private func batchApplied(revealed: Bool, skipText: Bool = false) {
         // Mounting and layout already spent this frame's main-thread time.
         // Keep visible pixels urgent; prepare offscreen text in a later slice.
-        // A reveal's text drew while it was prepared: all of it waits for the slice.
-        if revealed { textPending = true; startPump() } else if refreshVisibleText(limit: 0) { textPending = true; startPump() }
+        // A reveal's text drew while it was prepared, and a batch applied inside
+        // `pump()` is followed immediately by the pump's text pass.
+        if revealed || pumping { textPending = true; startPump() }
+        else if !skipText, refreshVisibleText(limit: 0) { textPending = true; startPump() }
     }
 
     /// A worker freed a slot or supplied pixels, or a display pass found both
@@ -842,7 +812,7 @@ package final class Presenter {
         let gone = views.removeValue(forKey: id)
         if let gone { ScrollportBars.forget(gone, in: self) }
         ownerTerms.forget(id)
-        if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id) }
+        if let retiring { retiring.pointee.insert(id) } else { chrome.forget(id); dragIndex.forget(id) }
         // Only a scroller reports what covers it.
         if scrollers.remove(id) != nil || gone?.scroll != nil { covers.report("scroller-\(id)", [:]) }
         webNodes.remove(id)
@@ -1060,9 +1030,8 @@ package final class Presenter {
     }
 
     func apply(_ batch: Batch) {
+        if applySnapshots(batch) { return }
         let pressChanged = pressPaintChanges(batch)
-        // Keep the surface's explicit transactions inside the batch: a top-level
-        // commit can submit its size before the following sibling transforms.
         SheetTransitions.batchBegan()
         defer { SheetTransitions.batchEnded() }
         session?.fieldChrome.presented(batch.layoutProvisional)
@@ -1125,25 +1094,33 @@ package final class Presenter {
                 let later = afterBatchWork
                 afterBatchWork = []
                 later.forEach { $0() }
-                batchApplied(revealed: revealedStage)
+                batchApplied(revealed: revealedStage, skipText: keepFit && textViewportIndex != nil)
                 if let boxFilters, !boxFilters.isEmpty { boxFilters.render() }
                 ImageLink.pixelated?.refresh(in: self)
                 ShadowStand.followAll()
+                titleBarRegions.sync()
                 leaves?.batchApplied(moved: moved)
                 flushFragment()
                 // A canvas that shows without pixels gets its first ones before the frame commits, as a paragraph does
                 canvas2d.landFirstPixels { views[$0].map(textIsVisible) == true }
             }
             // Only scheduled: the hit-test is the next display frame's, and so is a drag's look after a commit (LLP 1094.000 D18).
-            if relaid { followPointer() }
+            // While a scroll rest timer is armed and the batch only updates scroller contents, keep the hover deferred until scroll rests.
+            if relaid {
+                if keepFit && scrollRestFollow != nil && !ExactEnv.agentFreezes { followPointerAfterScroll() }
+                else { followPointer() }
+            }
             FileDrag.owe()
         }
         // No view changed: no pass over the views. A correction may have scrolled a context preview's source.
         if bulkRetired?.isEmpty != false, Self.onlySnapshots(batch) { tables.sync(batch); positionContexts(); return }
         var reparented = Set<UInt32>()
         var ariaVisibilityChanged = false
-        let structureChanged = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.children, .roots, .destroy, .create, .renew, .style].contains($0.op) }
-        if structureChanged { selection.structureChanged() }
+        let hasNodeAddOrRemove = (bulkRetired?.isEmpty == false) || batch.ops.contains { [.roots, .destroy, .create].contains($0.op) }
+        let hasChildrenOp = batch.ops.contains { $0.op == .children }
+        let styleOpPresent = batch.ops.contains { $0.op == .style }
+        let structureChanged = hasNodeAddOrRemove || hasChildrenOp || styleOpPresent || batch.ops.contains { $0.op == .renew }
+        if hasNodeAddOrRemove { selection.structureChanged() }
         // A batch carries the control state it changes (`Batch.controlReads`); one without it has its faces read again.
         if let reads = batch.controlReads { controls.took(reads) } else if batch.controls { controls.facesChanged() }
         // The staged batch's reveal holds the ops preparation left; what it made joins the table and its hosts now.
@@ -1184,7 +1161,7 @@ package final class Presenter {
                 if v.style["display"] != old["display"] || v.style["visibility"] != old["visibility"] { ariaVisibilityChanged = true }
                 v.refreshPressInheritance()
                 anchorChanges.note(id, from: old, to: v.style, popover: v.props["popover"] != nil)
-                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style) }
+                if views[id] === v { ownerTerms.styleChanged(id, from: old, to: v.style); titleBarRegions.styleChanged(id, from: old, to: v.style) }
                 if v.surface != nil { v.applySurface() }
                 // Paint motion re-sends a style per frame (LLP 1055.000 D6);
                 // a view that paints in an appearance of its own says so
@@ -1260,7 +1237,7 @@ package final class Presenter {
         if let stage { retirePlainDescendants(stage, retiring: &retired) }
         if languageChanged { invalidateHyphenatedParagraphsForLanguage() }
         // Ids a later op made again keep their index entries.
-        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone) }
+        if !retired.isEmpty { let gone = retired.filter { views[$0] == nil }; chrome.forget(all: gone); dragIndex.forget(all: gone); inputGates.forget(all: gone); ownerTerms.forget(all: gone); titleBarRegions.forget(all: gone) }
         fixedOverlay.sync(in: self); regridMoved(); if !renewing.isEmpty { renewsApplied() }
         for top in stage.map({ Array($0.tops.keys) }) ?? [] { if let v = views[top] { v.releaseOffstage(); reparented.insert(top) } }
         NodeView.inkPlaced(reparented.compactMap { views[$0] })
@@ -1325,7 +1302,8 @@ package final class Presenter {
         shortcuts.sync()
         presentTips()
         statusItems.sync()
-        if structureChanged { selection.structureChanged() }
+        if hasNodeAddOrRemove || ariaVisibilityChanged || !reparented.isEmpty || hasChildrenOp { selection.structureChanged() }
+        else if structureChanged { selection.renewsChanged(orderChanged: styleOpPresent) }
         // The key-view loop is read only by a key event (Tab): it is marked
         // stale here and rebuilt when one arrives (`flushKeyViewLoop`), not
         // walked over every mounted node on every batch of a scroll.
@@ -1362,6 +1340,8 @@ package final class Presenter {
     }
     private func register(_ v: NodeView) {
         views[v.id] = v
+        dragIndex.note(v)
+        titleBarRegions.note(v)
         elements.created(v)
         if v.kind == "list" { listViews[v.id] = v }
         if v.kind == "video" { leaves?.created(v) }
@@ -1379,23 +1359,6 @@ package final class Presenter {
         dataTables.children(id, want)
         let mounted = want.filter { !dialogs.owns($0) && !menus.owns($0) && !blocks.owns($0) && !tables.owns($0, in: id) && ($0.superview as? DataTableCell)?.home !== parent && !flightHost.isFlying($0) }
         placeChildren(want, mounted: mounted, in: container, under: parent, reparented: &reparented, leaving: leaving)
-    }
-
-    private func placeChildren(_ want: [NodeView], mounted: [NodeView], in container: NSView, under parent: NodeView? = nil, reparented: inout Set<UInt32>, leaving: Set<UInt32>? = nil) {
-        let wanted = Set(want.map { ObjectIdentifier($0) })
-        for child in NodeView.structural(container.subviews) where !wanted.contains(ObjectIdentifier(child)) && !isLeaving(child) && !teardown.holds(child) {
-            guard let node = child as? NodeView, leaving?.contains(node.id) != true else { continue }
-            reparented.insert(node.id)
-            child.removeFromSuperview()
-        }
-        for child in mounted where child.superview !== container {
-            reparented.insert(child.id)
-            child.rejoinUnderHold()
-            child.prepareToMount(under: parent)
-            container.addSubview(child)
-            regrid(child)
-        }
-        orderChildren(want, in: container, leaving: leaving)
     }
 
     private static let accessibilityOps: Set<BatchOp.Kind> = [.create, .props, .style, .children, .paragraph, .flow, .frame, .fieldContent]
@@ -1420,7 +1383,7 @@ package final class Presenter {
     /// a context preview follows its source out of the scrolled box.
     func scrolledWithoutPass() { positionContexts() }
 
-    private func positionContexts() {
+    func positionContexts() {
         for preview in carrying("contextTarget") {
             guard let target = preview.props["contextTarget"],
                   let source = views.values.first(where: { $0.props["id"] == target }),

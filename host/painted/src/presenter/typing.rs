@@ -9,7 +9,7 @@ impl<D: DataSource> Presenter<D> {
     pub fn type_text(&mut self, id: ViewId, text: &str) -> Result<String, String> {
         if !self.alert_allows(id)
             || self.host.route_visibility(id).1
-            || events::css_hidden(self.host.kernel(), id, &self.alert_roots())
+            || self.host.css_hidden(id, &self.alert_roots())
         {
             return Err(format!("view {id} is hidden or inert"));
         }
@@ -93,7 +93,7 @@ impl<D: DataSource> Presenter<D> {
         if self.focus() != Some(id)
             && self.focusable(id)
             && !self.host.route_visibility(id).1
-            && !events::css_hidden(self.host.kernel(), id, &self.alert_roots())
+            && !self.host.css_hidden(id, &self.alert_roots())
         {
             if let Some(e) = self.set_focus(Some(id), now) {
                 return Err(e);
@@ -775,6 +775,15 @@ impl<D: DataSource> Presenter<D> {
         if repeat && code == "Select" && self.page_inert() {
             return;
         }
+        // A held Enter or Space chooses a menu's row once, as on Android,
+        // also where the row keeps the menu open.
+        if repeat
+            && matches!(name, "Enter" | " ")
+            && (self.top.open.as_ref()).is_some_and(|open| open.kind == top::SurfaceKind::Menu)
+            && !self.surface_leaves_keys()
+        {
+            return;
+        }
         if self.back_key(name) && self.live_select_list_owner().is_some() {
             if !repeat {
                 self.dismiss_select_or_hint(now_ms);
@@ -826,7 +835,7 @@ impl<D: DataSource> Presenter<D> {
             self.remote_key(id, (name, code, repeat), now_ms);
             return;
         }
-        if events::css_hidden(self.host.kernel(), id, &self.alert_roots()) {
+        if self.host.css_hidden(id, &self.alert_roots()) {
             if name == "Tab" {
                 self.key_default(name, code, repeat, now_ms);
             }

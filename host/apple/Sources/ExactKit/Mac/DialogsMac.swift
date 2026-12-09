@@ -593,7 +593,10 @@ package final class DialogHost {
         // Composition owns Escape and Tab until the input method commits it.
         if (dialog.window?.firstResponder as? NSTextInputClient)?.hasMarkedText() == true { return false }
         if Self.isCloseRequest(event) {
-            if event.type == .keyDown, !event.isARepeat, dismissalOwner(of: dialog).props["closedby"] != "none" { dismiss(dialog) }
+            if event.type == .keyDown, !event.isARepeat,
+               entry(ofRoute: dialog) != nil || dismissalOwner(of: dialog).props["closedby"] != "none" {
+                dismiss(dialog)
+            }
             return true
         }
         // Return is the default button's, when the dialog has one (LLP 1115.000 D7.3).
@@ -634,16 +637,20 @@ package final class DialogHost {
         if let dialog = active, dismissalOwner(of: dialog).props["closedby"] == "any" { dismiss(dialog) }
     }
     /// The platform's dismissal (Escape, Command-period, a click behind a
-    /// `closedby="any"` sheet): a dialog closes; a modal route goes back as
-    /// its stack goes, which the app decides (BackMac.swift).
-    private func dismiss(_ dialog: NodeView) {
-        guard isOpen(dialog) else { return }
-        guard entry(ofRoute: dialog) != nil else {
+    /// `closedby="any"` sheet): a dialog closes unless its `cancel` action
+    /// calls `preventDefault()`; a modal route goes back as its stack goes,
+    /// which the app decides (BackMac.swift).
+    @discardableResult
+    func dismiss(_ dialog: NodeView) -> Bool {
+        guard let entry = entries.first(where: { $0.dialog === dialog && !$0.leaving }) else { return false }
+        guard entry.route else {
+            if presenter?.cancelDialog(dialog) == true { return false }
+            guard entries.contains(where: { $0 === entry && !$0.leaving }) else { return true }
             close(dialog)
-            if live(dialog), dialog.handlers.contains("cancel") { presenter?.onCancel?(dialog.id) }
-            return
+            return true
         }
-        if let refused = presenter?.navigation.dismiss(dialog) { presenter?.session?.log("modal dismissal refused: \(refused)") }
+        guard let navigation = presenter?.navigation, navigation.dismiss(dialog) == nil else { return false }
+        return true
     }
     var observation: [String: Any]? {
         presenter?.alerts.observation ?? entries.last { !$0.route }.map {

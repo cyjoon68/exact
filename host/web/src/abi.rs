@@ -508,7 +508,8 @@ impl<D: DataSource> Bridge<D> {
     /// input buffer's first `len` bytes, UTF-8).
     /// Kind 43 is `keyup`; 44 is `keycapture`, with the keydown payload.
     /// Kind 45 is `intersect`, `0|1,ratio` (LLP 1005).
-    /// Kinds 46/47 are `focusin`/`focusout`, with target and relatedTarget.
+    /// Kinds 46/47 are `focusin`/`focusout`, with target, relatedTarget and
+    /// whether that is inside the listener (`Event::focus_payload`).
     /// Kind 14 is navigate: one UTF-8 location at the navigation root (LLP 1038 D8).
     /// Kind 20 is pan (`dx,dy`); 28 panrelease (`vx,vy`, px/s; LLP 1057 §10.6).
     /// Kind 23 is a text field's `input`; 24 and 25 a checkbox's `change`
@@ -1217,6 +1218,18 @@ macro_rules! host {
         #[no_mangle]
         pub extern "C" fn exact_route_match(len: u32) -> u32 {
             EXACT_BRIDGE.with(|b| b.borrow().route_matches(len as usize))
+        }
+
+        /// Whether `view` is the root route of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_triple(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_triple(view))
+        }
+
+        /// Whether `view` is the middle column of a three-column split (LLP 1127 D1).
+        #[no_mangle]
+        pub extern "C" fn exact_stack_split_middle(view: u32) -> u32 {
+            EXACT_BRIDGE.with(|b| b.borrow().stack_split_middle(view))
         }
 
         /// A request's outcome (LLP 1016 D2): `kind` 0 response / 1 network /

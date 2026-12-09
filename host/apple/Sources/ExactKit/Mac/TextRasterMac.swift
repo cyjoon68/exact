@@ -304,7 +304,7 @@ extension NodeView {
         // does, and a `line-clamp`'s last line is made again from the range
         // it broke at (`LineGeometry.clamped`), as on iOS (873cec46e): a
         // clamped or ellipsized label no longer paints on the main thread.
-        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, backgroundClip != "text",
+        guard kind == "text", isParagraph, flowShapes.isEmpty, columnRecord == nil, !hasBoxPaint, !Capture.capturing, !hasBackgroundClipText,
               bounds.width > 0, bounds.height > 0, bounds.height <= TextRasterizer.maxHeight,
               window != nil, readerParagraph == nil, let presenter else { return false }
         // Canvas snapshots must share our surfaces, not AppKit's backing
@@ -331,15 +331,23 @@ extension NodeView {
     /// measured on. The answer follows the parents each node was mounted
     /// under to the first list, and holds until the next epoch.
     var inKeptRow: Bool {
+        guard presenter?.hasRenewedLists == true else { return false }
         if let kept = keptRowCache, kept.epoch == NodeView.mountEpoch { return kept.kept }
-        var kept = false, node = self, seen: Set<ObjectIdentifier> = [ObjectIdentifier(self)]
-        // A stale parent can name a descendant: the walk ends where it began.
-        while let parent = node.mountParent, seen.insert(ObjectIdentifier(parent)).inserted {
+        var kept = false, node = self, fast: NodeView? = mountParent
+        // A stale parent can name a descendant: Floyd's cycle guard ends without heap allocation.
+        while let parent = node.mountParent {
             if parent.kind == "list" {
                 kept = node.renewals > 0 && presenter?.collections.owns(parent.id) == true
                 break
             }
             node = parent
+            if let f = fast?.mountParent {
+                if f === node { break }
+                fast = f.mountParent
+                if fast === node { break }
+            } else {
+                fast = nil
+            }
         }
         keptRowCache = (NodeView.mountEpoch, kept)
         return kept
@@ -355,13 +363,25 @@ extension NodeView {
         // on every text refresh, where the walk to the window that
         // `pixelScale` takes was the costliest question.
         let scale = window.map { $0.backingScaleFactor * (presenter?.viewport.magnification ?? 1) } ?? 2
-        guard bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) else { return false }
-        return !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        if let cached = textSmallCache,
+           cached.size == bounds.size, cached.scale == scale,
+           cached.mount == NodeView.mountEpoch, cached.style == textStyleEpoch {
+            return cached.small
+        }
+        let small: Bool
+        if bounds.width * bounds.height * scale * scale < (inKeptRow ? TextRasterizer.minPixelsInList : TextRasterizer.minPixels) {
+            small = !(isParagraph && paragraphHeadroom(drawing: true) > 1)
+        } else {
+            small = false
+        }
+        textSmallCache = (bounds.size, scale, NodeView.mountEpoch, textStyleEpoch, small)
+        return small
     }
 
     /// Whether the pump still owes this paragraph pixels.
     var needsTextRaster: Bool {
         if textRasterFailed, textRasterKey != nil, textRasterNamespaceCurrent { return false }
+        if textRaster == nil, textRasterOverflowLayer == nil, !NodeView.hasCanvasOverlays, textIsSmall { return false }
         return !textRasterReady || textRasterKey == nil || textRasterPending || !textRasterNamespaceCurrent
     }
 

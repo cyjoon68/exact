@@ -494,6 +494,9 @@ package protocol NavigationHosting: AnyObject {
     func barHosts(_ view: UIView) -> Bool
     /// Whether a grouped list shows as UIKit's sidebar: in a split's list column while the split is expanded (LLP 1127 D7).
     func showsAsSidebar(_ list: UIView) -> Bool
+    /// Whether a grouped list persistently highlights the row leading to the next column in an expanded split
+    /// (primary sidebar, or supplementary list beside the detail in a three-column split; LLP 1127 D16).
+    func keepsSelection(_ list: UIView) -> Bool
     /// Whether `view` is in a split's inspector column while the split is expanded, beside the detail on the column
     /// UIKit paints.
     func showsInInspector(_ view: UIView) -> Bool
@@ -513,6 +516,8 @@ package protocol NavigationHosting: AnyObject {
     var changing: Bool { get }
     var transitioning: Bool { get }
     var hasInteractiveTransition: Bool { get }
+    /// Whether an onscreen route's header search controller is mid-presentation or mid-dismissal.
+    var searchTransitioning: Bool { get }
     var unanimated: Bool { get set }
     /// A batch inside `startViewTransition()`'s cross-fade: its pushes, pops and presentations land unanimated.
     var crossFading: Bool { get set }
@@ -887,6 +892,7 @@ package final class NoNavigation: NavigationHosting {
     package var barItemBlocks: [UInt32: HostBlock] { [:] }
     package func barHosts(_ view: UIView) -> Bool { false }
     package func showsAsSidebar(_ list: UIView) -> Bool { false }
+    package func keepsSelection(_ list: UIView) -> Bool { false }
     package func showsInInspector(_ view: UIView) -> Bool { false }
     package func sidebarMaterial(_ view: UIView) -> Bool { false }
     package func sidebarSelection(_ list: UIView) -> UInt32?? { .some(nil) }
@@ -897,6 +903,7 @@ package final class NoNavigation: NavigationHosting {
     package var changing: Bool { false }
     package var transitioning: Bool { false }
     package var hasInteractiveTransition: Bool { false }
+    package var searchTransitioning: Bool { false }
     package func isArriving(_ node: NodeView) -> Bool { false }
     package func defersAutofocus(_ node: NodeView) -> Bool { false }
 

@@ -17,6 +17,8 @@ pub(in crate::presenter) use ack::Origin;
 mod tests;
 #[cfg(test)]
 mod virtual_ack_tests;
+#[cfg(test)]
+mod visible_range_tests;
 
 const PASSES: usize = 2;
 
@@ -419,7 +421,6 @@ fn geometry<D: DataSource>(
             shown
         },
         host.transformed_presented(),
-        host.box_transform_enabled(),
     );
     g.max = main_of(g.axis, range.max);
     Some(g)

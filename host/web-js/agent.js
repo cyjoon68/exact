@@ -81,7 +81,7 @@ function dropStreams(prefix) {
   }
   return { dropped: true };
 }
-import { inertAncestor, displayMode, rootFullscreen, environment, navigation, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
+import { inertAncestor, displayMode, rootFullscreen, environment, navigation, openPopover, routeFlags, foldEnv, checkFold, FOLD_EVENT, preferDisplayMode, preferAnyInput, typedControl, settleValue, animationClock, preferSteps, preparePrefer, pageReporter } from './navigation.js';
 import { backButton } from './input-glue.js';
 import { guestOutline, guestTap, guestType, viewBox, textBaseline, reveal, selectAll, scrollRange, typeControl, typeRefusal, watchGlides, glidesSettled, scrollsSeen } from './agent-input.js';
 import { loadOnce } from '../web/load-once.js';
@@ -158,7 +158,7 @@ export function install(exact, { passive = false } = {}) {
   // A paragraph text flows around shapes is its fragments on the page; the
   // tree is its own text and runs (flow.js keeps them).
   const flowed = el => el.$flow && el.querySelector(':scope > [data-flow-fragment]');
-  const kids = el => el.getAttribute('markup') === 'markdown' ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
+  const kids = el => (el.getAttribute('markup') === 'markdown' || el.hasAttribute('data-atoms')) ? [] : flowed(el) ? el.$flow.kids : viewChildren(el).filter(c => !c.hasAttribute('data-surface') && !c.hasAttribute('data-exiting') && (el.getAttribute('data-hatch') == null || c.$exactTree));
   // A head is no element: its node is the comment mount.js `hd` keeps at its place, a `Head` among the views where
   // it stands, as the runner's tree has it. It takes an id of the views' and is no view: `views` holds elements.
   const under = el => { const heads = [...el.childNodes].filter(c => c.nodeType === 8 && c.$exactTree); return heads.length ? [...kids(el), ...heads].sort((a, b) => a.compareDocumentPosition(b) & 2 ? 1 : -1) : kids(el); };
@@ -166,7 +166,7 @@ export function install(exact, { passive = false } = {}) {
   // A text's inline runs are text nodes too (the runner's tree; element.rs
   // marks only the paragraph `data-exact-text`).
   // (A flowed paragraph's runs are held off the page: runs too.)
-  const run = el => !el.isConnected || el.parentElement?.hasAttribute('data-exact-text') && el.parentElement.getAttribute('markup') !== 'markdown';
+  const run = el => !el.isConnected || el.parentElement?.hasAttribute('data-exact-text') && el.parentElement.getAttribute('markup') !== 'markdown' && !el.parentElement.hasAttribute('data-atoms');
   // An SVG element's node type, by element.rs's tags (a nested `svg` is a viewport).
   const SVG = { svg: 'Svg', g: 'SvgGroup', path: 'SvgPath', polyline: 'SvgPolyline', polygon: 'SvgPolygon', circle: 'SvgCircle', line: 'SvgLine', rect: 'SvgRect', ellipse: 'SvgEllipse', defs: 'SvgDefs', linearGradient: 'SvgLinearGradient', radialGradient: 'SvgRadialGradient', stop: 'SvgStop', use: 'SvgUse', symbol: 'SvgSymbol', clipPath: 'SvgClipPath', text: 'SvgText', tspan: 'SvgTSpan', marker: 'SvgMarker', mask: 'SvgMask', pattern: 'SvgPattern', foreignObject: 'SvgForeignObject', filter: 'SvgFilter' };
   const svg = el => el.localName === 'svg' && el.parentElement?.namespaceURI === el.namespaceURI ? 'SvgViewport' : SVG[el.localName] ?? (el.localName.startsWith('fe') ? 'SvgFe' : 'View');
@@ -226,6 +226,11 @@ export function install(exact, { passive = false } = {}) {
     if (el.dataset.exactSaid?.split(' ').includes('appearance')) n.style = { appearance: { value: getComputedStyle(el).appearance, source: 'authored' } };
     if (el.dataset.exactOn) n.handlers = el.dataset.exactOn.split(' ');
     if (document.activeElement === el) n.focused = true;
+    const isPopover = el.hasAttribute('popover') && !el.hasAttribute('data-exact-route-popover');
+    const isDialog = el.localName === 'dialog';
+    if (isPopover || isDialog) {
+      n.open = ((isDialog && el.open) || (isPopover && openPopover(el))) && !el.hasAttribute('data-exact-dismissing');
+    }
     // As glue.js's `tree` adds them: an iframe's url, load state and
     // same-origin guest outline (LLP 1020 D4).
     // A module view's status (LLP 1024 D8.3): what native-glue.js keeps on
@@ -464,6 +469,7 @@ export function install(exact, { passive = false } = {}) {
         return { nodes, roots, ...tags(), ...(req.plan && exact.plan ? { planDigest: exact.plan } : {}) };
       }
       case 'layout': {
+        globalThis.exact?.flushFits?.();
         // `picture`: the boxes where a screenshot shows them, a transition under way held at its end (`compare`).
         if (req.picture) { seek(false); anim.hold(); }
         if (req.targets !== undefined) {

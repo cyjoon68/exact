@@ -153,13 +153,13 @@ internal class Pane(
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val tell = key ?: return super.onKeyDown(keyCode, event)
         val key = when (keyCode) {
-            // A held Select or Enter chooses once (LLP 1115.001.003 D3).
+            // A held Select, Enter or Space chooses once (LLP 1115.001.003 D3).
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_BUTTON_SELECT ->
                 if (event.repeatCount > 0) return true else Surfaces.ENTER
             KeyEvent.KEYCODE_TAB -> if (event.isShiftPressed) Surfaces.TAB_BACK else Surfaces.TAB
             KeyEvent.KEYCODE_DPAD_UP -> Surfaces.UP; KeyEvent.KEYCODE_DPAD_DOWN -> Surfaces.DOWN
             KeyEvent.KEYCODE_DPAD_LEFT -> Surfaces.LEFT; KeyEvent.KEYCODE_DPAD_RIGHT -> Surfaces.RIGHT
-            KeyEvent.KEYCODE_SPACE -> Surfaces.SPACE
+            KeyEvent.KEYCODE_SPACE -> if (event.repeatCount > 0) return true else Surfaces.SPACE
             KeyEvent.KEYCODE_ESCAPE -> if (event.repeatCount > 0) return true else Surfaces.ESCAPE
             else -> return super.onKeyDown(keyCode, event)
         }
@@ -310,17 +310,19 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
                         if (back != null) back() else @Suppress("DEPRECATION") super.onBackPressed()
                     }
                 }
-                val outsideDismisses = flags and OUTSIDE_DISMISSES != 0
                 val backdrop = object : FrameLayout(activity) {
                     private var outsidePress = false
                     @SuppressLint("ClickableViewAccessibility")
                     override fun onTouchEvent(event: MotionEvent): Boolean {
                         when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> outsidePress = outsideDismisses
+                            MotionEvent.ACTION_DOWN -> outsidePress = true
                             MotionEvent.ACTION_UP -> {
                                 val outside = event.x < pane.left || event.x >= pane.right ||
                                     event.y < pane.top || event.y >= pane.bottom
-                                if (outsidePress && outside) dialog.cancel()
+                                // Every completed press goes to exact2, which takes it as a close request only while
+                                // the dialog's `closedby` is `any` now (it may have changed since the window opened):
+                                // it runs the dialog's `cancel`, which may refuse, and closes the window if not.
+                                if (outsidePress && outside) Exact.surface(serial, OUTSIDE, 0f, 0f)
                                 outsidePress = false
                             }
                             MotionEvent.ACTION_CANCEL -> outsidePress = false
@@ -361,12 +363,13 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
                     prepareDialogBarWindow(window)
                 }
                 // An alert has no outside unless its author wrote one (`closedby="any"`, LLP 1115.000 D13.4): exact2
-                // says which, as it does for a menu. Back and Escape cancel it where exact2 says they may.
+                // says which, as it does for a menu. Back, Escape and the backdrop ask exact2, whose `cancel` may keep
+                // the dialog open (LLP 1021 §4); the framework's own cancel remains for what reaches it otherwise.
                 dialog.setCancelable(flags and BACK_DISMISSES != 0)
-                dialog.setCanceledOnTouchOutside(outsideDismisses)
+                dialog.setCanceledOnTouchOutside(false)
                 dialog.setOnCancelListener { dismissed(serial) }
                 known?.headline?.let { dialog.window?.setTitle(it) }
-                Shown(serial, pane, dialog, null, flags and BACK_DISMISSES != 0, outsideDismisses).also { s ->
+                Shown(serial, pane, dialog, null, flags and BACK_DISMISSES != 0, flags and OUTSIDE_DISMISSES != 0).also { s ->
                     // Queue bar appearance and immersive visibility before show() so registration carries them atomically.
                     activity.bars?.let { applyDialogBars(s, it) }
                     dialog.show()
@@ -463,8 +466,10 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
         }
     }
 
+    /** Back for a menu's window closes it here at once. An alert's is exact2's to decide ([Native.back]), as its
+     * dialog's `cancel` may refuse it. */
     fun dismissBack(serial: Int): Boolean {
-        val s = shown?.takeIf { it.serial == serial } ?: return false
+        val s = shown?.takeIf { it.serial == serial && it.dialog == null } ?: return false
         if (s.cancellable) {
             close(s)
             dismissed(serial)
@@ -565,6 +570,7 @@ internal class Surfaces(private val activity: ExactActivity, private val root: V
         /** What is told back beside a touch's 0 to 3 (`presenter::top::event`). */
         const val DISMISSED = 8
         const val REFUSED = 9
+        const val OUTSIDE = 10
         const val ENTER = 16
         const val TAB = 17
         const val TAB_BACK = 18

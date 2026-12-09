@@ -18,7 +18,7 @@ extension NodeView {
             let said = super.accessibilityLabel
             if said?.isEmpty ?? true, isTableCellElement { return spokenContent }
             guard said?.isEmpty ?? true, actsAsButton || isReorderAccessibilityButton, !isNativeButton, authoredLabel == nil else { return said }
-            return onlySymbol?.image?.accessibilityLabel ?? said
+            return onlySymbol?.accessibilityLabel ?? said
         }
         set {
             super.accessibilityLabel = newValue
@@ -43,11 +43,11 @@ extension NodeView {
         }
     }
     /// Its one shown symbol, when it holds no words and no other picture.
-    private var onlySymbol: UIImageView? {
-        var symbols: [UIImageView] = [], other = false
+    private var onlySymbol: UIImage? {
+        var symbols: [UIImage] = [], other = false
         func walk(_ node: NodeView) {
             for child in node.childNodes where !child.isHidden && child.props["accessibilityElementsHidden"] != "true" {
-                if let leaf = child.symbolView, leaf.image != nil { symbols.append(leaf) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
+                if let shown = child.symbolView?.image ?? (child.symbolLayer != nil ? child.image : nil) { symbols.append(shown) } else if child.kind == "image" || child.props["text"]?.isEmpty == false { other = true }
                 walk(child)
             }
         }
@@ -66,18 +66,14 @@ extension NodeView {
     /// role (LLP 1069.011.000 D1).
     package var isButton: Bool { kind == "button" || isNativeButton }
     /// Its face, as the kernel reads it (LLP 1069.011.000 D1); nil when the
-    /// presenter cannot read one. UIKit's presenter keeps a native button's
+    /// presenter cannot read one. The presenter keeps a native button's face
     /// until a batch changes it (`ControlHost.face`); a custom button's face
     /// is read from its child views, whose ops do not name the button, so
     /// it is read each time.
-    #if os(macOS)
-    package var face: ButtonFace? { presenter?.buttonFace?(id) }
-    #else
     package var face: ButtonFace? {
         guard let presenter, presenter.buttonFace != nil else { return nil }
         return isNativeButton ? presenter.controls.face(id) : presenter.buttonFace?(id)
     }
-    #endif
 
     #if !os(macOS)
     /// Referenced labels can arrive or disappear without an image props update.
@@ -359,12 +355,14 @@ extension NodeView {
         if target === self {
             // The host owns these values on the node; native controls still
             // read their cell's values below.
-            // Help is written at the first sync even when nil, or AppKit serves
-            // the tooltip as help. Required is AppKit's false on a new view and
-            // nothing else writes it, so it is written only once it differs.
+            // Help is written only when non-nil, changed, or a tooltip is set
+            // (AppKit otherwise serves a tooltip as AXHelp, and defaults to nil
+            // when no tooltip exists). Required is AppKit's false on a new view.
             var last = lastAccessibilityWrite
             if !last.formInitialized || last.enabled != enabled { setAccessibilityEnabled(enabled); last.enabled = enabled }
-            if !last.formInitialized || last.help != description { setAccessibilityHelp(description); last.help = description }
+            if (hasToolTip && !last.helpInitialized) || last.help != description {
+                setAccessibilityHelp(description); last.help = description; last.helpInitialized = true
+            }
             if last.required != required { setAccessibilityRequired(required); last.required = required }
             last.formInitialized = true
             lastAccessibilityWrite = last
@@ -450,14 +448,16 @@ final class FieldCell: NSTextFieldCell {
         drawFieldLines(withFrame: cellFrame, in: controlView)
     }
     /// A borderless cell puts the field editor at the rect it is given (the
-    /// field's bounds), not at its drawing rect: an author-drawn field's
-    /// editor gets its line's rect, so the text and the placeholder stand
-    /// where the cell draws them while it is edited too.
+    /// field's bounds), not at its drawing rect: pass the node's line rect for
+    /// borderless fields (authored and grouped/themed native alike) so the text
+    /// and placeholder stay aligned while editing.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
@@ -503,10 +503,12 @@ final class SecureFieldCell: NSSecureTextFieldCell {
     }
     /// As `FieldCell`'s.
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, start selStart: Int, length selLength: Int) {
-        super.select(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.select(withFrame: target, in: controlView, editor: textObj, delegate: delegate, start: selStart, length: selLength)
     }
     override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate: Any?, event: NSEvent?) {
-        super.edit(withFrame: fieldNode?.authoredEditorRect(rect, in: rect) ?? rect, in: controlView, editor: textObj, delegate: delegate, event: event)
+        let target = fieldNode?.editorRect(for: rect, framed: isBezeled || isBordered) ?? rect
+        super.edit(withFrame: target, in: controlView, editor: textObj, delegate: delegate, event: event)
     }
     override func accessibilityAttributeNames() -> [NSAccessibility.Attribute] {
         super.accessibilityAttributeNames() + NodeView.ariaAttributes.filter { fieldNode?.ariaAttribute($0) != nil }.map { .init(rawValue: $0) }
@@ -843,6 +845,10 @@ extension Presenter {
     /// name is read from content.
     func prepareAccessibility(_ node: NodeView) -> Bool {
         guard node.livePoliteness == nil, node.props["autofocus"] != "true" else { return false }
+        #if os(macOS)
+        // A prepared native button joins `controls.controls` at the reveal, where its form accessibility targets it.
+        guard !node.isNativeButton else { return false }
+        #endif
         guard !node.usesButtonName else { return false }
         node.applyFormAccessibility()
         return true
@@ -869,21 +875,32 @@ extension Presenter {
                 if !extra.isEmpty { ids.formUnion(extra) }
             }
             if !disabledRoots.isEmpty {
-                for node in views.values {
-                    #if os(macOS)
-                    var ancestor: NSView? = node
-                    #else
-                    var ancestor: UIView? = node
-                    #endif
-                    while let view = ancestor {
-                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
-                        #if os(macOS)
-                        ancestor = menus.parent(of: view)
-                        #else
-                        ancestor = accessibilityParent(of: view)
-                        #endif
+                #if os(macOS)
+                var stack: [NodeView] = disabledRoots.compactMap { views[$0] }
+                var visited = Set(stack.map(ObjectIdentifier.init))
+                while let node = stack.popLast() {
+                    ids.insert(node.id)
+                    node.forEachChildNode { child in
+                        if visited.insert(ObjectIdentifier(child)).inserted { stack.append(child) }
+                    }
+                    for popover in menus.hostedPopovers(under: node.container) where visited.insert(ObjectIdentifier(popover)).inserted {
+                        stack.append(popover)
+                    }
+                    if node.container !== node {
+                        for popover in menus.hostedPopovers(under: node) where visited.insert(ObjectIdentifier(popover)).inserted {
+                            stack.append(popover)
+                        }
                     }
                 }
+                #else
+                for node in views.values {
+                    var ancestor: UIView? = node
+                    while let view = ancestor {
+                        if let owner = view as? NodeView, disabledRoots.contains(owner.id) { ids.insert(node.id); break }
+                        ancestor = accessibilityParent(of: view)
+                    }
+                }
+                #endif
             }
             nodes = ids.compactMap { views[$0] }.sorted { $0.id < $1.id }
         } else {
@@ -1436,7 +1453,13 @@ extension Agent {
                     let ids = Set(existing.compactMap { $0["id"] as? String })
                     if !parts.isEmpty { row["parts"] = existing + parts.filter { !ids.contains($0["id"] as? String ?? "") } }
                 }
-                if node.props["popover"] != nil { row["open"] = presenter.menus.isOpen(node) }
+                if node.props["popover"] != nil || node.props["semanticTag"] == "dialog" {
+                    #if os(macOS)
+                    row["open"] = presenter.menus.isOpen(node) || presenter.dialogs.isOpen(node) || presenter.alerts.shows(node)
+                    #else
+                    row["open"] = presenter.menus.isOpen(node)
+                    #endif
+                }
                 #if os(iOS) || os(tvOS)
                 if node.video?.state()["pictureInPicture"] as? Bool == true { row["pictureInPicture"] = ["presentation": "system"] }
                 #endif

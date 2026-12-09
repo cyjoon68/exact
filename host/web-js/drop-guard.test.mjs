@@ -742,7 +742,7 @@ engineTest.chromium('wasm batches with multiple hold ops keep declaration parent
       const refreshSymbols = () => {}, syncLists = () => {}, focusAutofocus = () => {}, positionContexts = () => {};
       const markScrollDocument = () => {}, listView = () => {}, noteFit = () => {}, noteSymbolEffect = () => {};
       const settleValue = () => {}, forgetList = () => {}, followScroll = () => {}, dropSurface = () => {};
-      const sheetLeaves = () => false, rootStop = () => {}, loadLiveTime = () => {}, nativeCreate = () => {}, syncViewportFit = () => {};
+      const sheetLeaves = () => false, dismissalLeaves = () => false, rootStop = () => {}, loadLiveTime = () => {}, nativeCreate = () => {}, syncViewportFit = () => {};
       const applyProps = (el, set) => {
         for (const [k, v] of Object.entries(set ?? {})) {
           if (k === 'data-hatch' && (!host.hatchWords || host.hatchWords.includes(v))) el.$exactHatch = true;
@@ -750,6 +750,7 @@ engineTest.chromium('wasm batches with multiple hold ops keep declaration parent
         }
       };
       const attach = (el, id) => { el.dataset.view = String(id); };
+      const declare = (el, parent) => { el.exactPortalParent = parent; };
       const errors = [];
       console.error = (...args) => errors.push(args.join(' '));
       ${applySource}

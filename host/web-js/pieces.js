@@ -9,7 +9,7 @@ import { Owner, onEnd, onMount, preparedScope, effect, eq, say, inflight, data, 
 import { clock, advance } from './clock.js';
 import { Views, Ids, viewId, Hooks } from './tree.js';
 import { OnHooks, DEFERRED, orderedPiece, withoutEvent } from './events.js';
-import { start, replaceRowNode } from './mount.js';
+import { start, replaceRowNode, Portals } from './mount.js';
 import { replaced } from './focus.js';
 import { loadOnce, retryTransient, isTransientLoadError, classifyScriptError, nextTry, armOnline, clearOnline, watchOnline } from '../web/load-once.js';
 
@@ -572,6 +572,7 @@ export function mde(e) {
       install(e, {
         live: n => !dead && n.isConnected,
         replace(n) {
+          const from = cur;
           replaceRowNode(cur, n);
           replaced(cur, n);
           cur = n;
@@ -598,6 +599,8 @@ export function mde(e) {
             'input',
             'beforeinput',
             'selectionchange',
+            'compositionstart',
+            'compositionend',
             'change',
             'focus',
             'blur',
@@ -610,14 +613,25 @@ export function mde(e) {
             n.addEventListener(
               t,
               ev => {
-                const forwarded = new ev.constructor(t, ev);
+                // Omit legacy `keyCode` (except IME 229): WebKit treats a forwarded Backspace `keyCode: 8` as browser Back.
+                const forwarded =
+                  t === 'keydown'
+                    ? new KeyboardEvent(t, {
+                        key: ev.key, code: ev.code, location: ev.location,
+                        ctrlKey: ev.ctrlKey, shiftKey: ev.shiftKey, altKey: ev.altKey, metaKey: ev.metaKey,
+                        repeat: ev.repeat, isComposing: ev.isComposing,
+                        keyCode: ev.keyCode === 229 ? 229 : 0,
+                        bubbles: ev.bubbles, cancelable: ev.cancelable, composed: ev.composed,
+                      })
+                    : new ev.constructor(t, ev);
                 forwarded.$stopped = ev.$stopped;
                 if (ev.defaultPrevented) forwarded.preventDefault();
                 if (!e.dispatchEvent(forwarded)) ev.preventDefault();
                 if (forwarded.$stopped) ev.$stopped = true;
               },
-              // before the editor applies its own key default
-              t === 'keydown',
+              // `keydown` before the editor's key default; `compositionend` in capture so
+              // `compositionSession` arms before the editor reconciles its committing input.
+              t === 'keydown' || t === 'compositionend',
             );
           // Forward clipboard events with the original trusted ClipboardEvent so
           // live clipboardData items/files survive and stopPropagation/preventDefault
@@ -637,6 +651,8 @@ export function mde(e) {
             n.exactMarkup?.sync(ms.some(m => m.attributeName === 'aria-disabled'));
           });
           obs.observe(e, { attributes: true });
+          // After its own listeners, as an element's are before its portal's.
+          Portals?.replace(from, n);
         },
         select: (n, p) => {
           const [formats, mixed, unavailable, atom, ...link] = p.split('\n');

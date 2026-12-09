@@ -585,6 +585,8 @@ component Cart
   `option<number>`, counted as an age is (a Feb 29 birthday has its year on Mar 1).
   `formatDate(due, 0, "medium")` labels a picked `YYYY-MM-DD` day directly;
   a key keeps its calendar day at every valid offset ([dates recipe](recipes/dates-and-days.md)).
+  `"weekday"`, `"weekday-short"`, `"weekday-narrow"`, `"month"`, and `"month-short"` print
+  one standalone field in the table's locale (e.g. calendar headers).
   `formatDay(then, now, offset, "day")` names a day from `now` (`Today`, `Yesterday`, else
   the date; `"day-time"` adds the time, `"list"` is a list row's, as Mail's, and
   `"section"` a chat's day separator: a weekday within the week, else `Thu, Oct 15`).
@@ -611,8 +613,9 @@ component Cart
   and the return type are explicit, after `:` (not `->`). Its body is one expression over
   its parameters and standard calls (including `performanceNow()`), without component-state
   capture or recursion. Pass an app value in; do not invent an ambient reference.
-  Each `fn` call expands inline. A call that nests past 32 levels, or whose expansion passes
-  4096 calls or 32768 expressions, is refused at build time (`lower-fn-depth`, `lower-fn-size`).
+  Each called `fn` compiles once into the plan and is called by reference (uncalled
+  `fn`s emit nothing). A call chain deeper than 33 levels, or whose execution enters
+  more than 65,536 `fn` calls, is refused at build time (`lower-fn-depth`, `lower-fn-size`).
   Move shared work into a `derive`.
   A `fn` named like a standard function (`fn indexOf`) shadows it in every
   free call of the app, so a standard function added later never breaks an
@@ -1120,9 +1123,9 @@ component App
   hidden content) it is alive but not shown: no space, no input, not in
   `tree`, journaled once. A muted autoplay video there pauses at its position
   and plays on from it when shown (Firefox keeps it playing).
-- Its press, pointer-button and key events bubble through where it is written,
-  not where it is shown; hover, focus on the web and the painted hosts' pan,
-  swipe and long press still follow where it is shown.
+- Its press, pointer-button, key and focus events bubble through where it is
+  written, not where it is shown; hover and the painted hosts' pan, swipe and
+  long press still follow where it is shown.
   Colours, `color-scheme` and modes come from where it is shown (on the web;
   native hosts still resolve design-token modes at the declaration).
 - Removing the declaration removes it; a new one starts fresh.
@@ -3079,6 +3082,21 @@ means the permission gate passed and the system accepted the monitor. It is
 not proof of delivery. Modifier triggers depend on the system delivering
 modifier-flag changes to a global monitor, as measured on macOS 27.2.
 
+To observe listen-only pointer button presses and releases delivered to other
+apps on macOS and Windows (LLP 1133.025 D3a), import `globalPointer`,
+`globalpointerdown`, `globalpointerup`, `GlobalPointer`, and
+`GlobalPointerEvent` from `@exact/global-shortcuts`, declare
+`device.global-pointer`, and gate the live resource on recording state
+(`resource pointer = globalPointer() when recording as shape GlobalPointer`).
+A press in the app's shown window or a registered `globalShortcut` press can
+open the reader (including while hidden); launch, tools, timers, wakes,
+background actions, and data code are refused `NotAllowedError`
+(`person-required`). Leaving the last reader or resetting the runtime ends the
+OS monitor/hook and drops unheard edges. Each delivered edge carries `"pointer"`
+input evidence for 5,000 ms. Moves, wheel events, keys, and in-app input are
+excluded, and unsupported targets refuse the read with `NotSupportedError` (web
+builds refuse listed input rows with `web-listed-input`).
+
 ## Views, layout, and interaction
 
 For an attachment of any type, use `input type="file"` with no `accept` (or
@@ -3252,7 +3270,12 @@ The list's `reachstart` and `reachend` fire when its content edges (the lead's
 start and the trail's end, when present) come within `reach-margin` of the port
 (one port by default),
 and further ahead while a fling travels toward it; page from them rather than from
-`scroll` (`docs/reference.md`, "Intersection visibility"). A `scroll-start="end"` list
+`scroll` (`docs/reference.md`, "Intersection visibility"). Its `visiblerangechange`
+reports `(start: number, end: number)`, the half-open 0-based row range intersecting
+the visible viewport (`rows.slice(start, end)`, or `(0, 0)` when empty or no row
+intersects), excluding overscan, `keep-mounted` rows and fixed lead/trail content;
+it fires once when the list first has a port and thereafter only when `(start, end)`
+changes, so scrolling inside one row fires nothing. A `scroll-start="end"` list
 fires no `reachstart` while it is still opening at its end; a short list whose settled
 height leaves its first row within `reach-margin` of the port fires it once, after the
 opening settles. A page of rows that lands at the start (new rows before the old first row,
@@ -3336,10 +3359,12 @@ that gains it later, or a reused list row that lacked it, glides as AppKit
 flings it); Android aims its fling there. On Linux and Windows, a mouse wheel's
 tick of 40 points or more moves one position at once, and its shorter ticks
 scroll freely and, once the wheel stops, glide to rest as a flick in their
-direction. On Windows a touchpad's ticks (any fraction of a wheel's notch)
+direction. Touchpad ticks on Windows (fractional `WM_MOUSEWHEEL` ticks without
+a matching `RIM_TYPEMOUSE` wheel report, plus whole-notch frames inside that
+run) and on Linux Wayland (`wl_pointer.axis_source` `finger` or `continuous`)
 scroll freely and glide to the snap position nearest where they stopped (for
 proximity, only within a third of the snapport), as Chromium rests a touchpad's
-gesture; Linux reads them as a mouse wheel's.
+gesture.
 On iOS, areas whose snap
 positions (alignment and `scroll-margin` applied) are each multiple of the
 scrollport, every one `scroll-snap-stop="always"` with nothing insetting the
@@ -3667,10 +3692,10 @@ For a viewport-wide card that follows its source vertically, leave
 it with `showPopover(id, source=wordId)`, use `position-try-fallbacks="flip-block"`
 to flip above the source when it overflows below, and use `margin-top` or
 `margin-bottom` for a gap that follows the flip. Both web targets place these
-insets natively, and the painted hosts (Linux, Windows, and author-painted
-cards on Android) place a non-menu card with literal block `anchor()` insets
-against a box or inline-run source; Apple builds emit `style-undrawn` (LLP
-1159.000) and terminal entries refuse them. See
+insets natively, and every graphical native host (iOS, tvOS, macOS, Linux,
+Windows, and author-painted cards on Android) places a non-menu card with
+literal block `anchor()` insets against a box or inline-run source; terminal
+entries refuse them. See
 [Literal popover anchor insets](contract-grammar.md#literal-popover-anchor-insets).
 
 A route with `navigationPresentation="modal"` is the same sheet on the Mac
@@ -3681,7 +3706,9 @@ right the `id="back"` control (Cancel) and then the one prominent button
 (`buttonStyle="filled"` or `"bordered-prominent"`), which answers Return.
 Anything else in the header (a search field, a menu's button) stays in it, at
 the top of the sheet. Escape and ⌘. go back as the `id="back"` control does;
-`closedby` is a dialog's. A heading inside a pressable keeps the route painted
+`closedby` is a dialog's, and when a dismissal attempt is refused (`closedby="none"`
+or a disabled Back control) the route's `cancel=action` runs while the sheet stays
+open, so an edit sheet can ask to save or discard with `showModal`. A heading inside a pressable keeps the route painted
 in the window, and `logs` says so. A `dialog`'s first-child `header` is its
 sheet's rows the same way (LLP 1141.004 D6), the button that closes the dialog
 (`command="close"`) as the Cancel; Escape stays the dialog's close request,
@@ -3887,7 +3914,11 @@ browser Back and Forward jumps return to that visit and the app bar's Back steps
 to the entry beneath rather than pushing one, while unpaired entries (missing key,
 mismatched tab, or before a fragment split) deliver by location (games, on the wasm
 target, launch with the URL's chain alone). A declared but disabled
-control refuses them, as does `closedby="none"` on a sheet. Where the app's own Back and
+control refuses them, as does `closedby="none"` on a sheet; when a presented
+route refuses a user dismissal attempt (swipe down on iOS, Escape/⌘. on macOS,
+scrim tap, downward drag, or refused Back on Android, or Escape, outside click,
+or Back on the web), the route's `cancel=action` runs while the sheet stays open
+so the app can open an `alertdialog` over it. Where the app's own Back and
 Forward go less far than its router (a palette open over the page, a history capped at
 so many visits), bind the root's `navigationHistory` to the ways it offers now (`"back
 forward"`, the default, `"back"`, `"forward"` or `"none"`): on the Mac a way withheld is
@@ -5384,11 +5415,11 @@ inside its `substitute`. The other fields keep their default values. List
 
 A package `exact.json` source or answering send may restrict admission to specific person input kinds with `"origin": {"input": [...]}` declared on the entry, never inside `substitute`, on an event or on a member (LLP 1133.002 D14). `origin` may carry only `input`, a non-empty list of distinct kinds from `"window"`, `"shortcut"` and `"pointer"`.
 
-A call to a listed name is admitted only when the person's input that began it is of a listed kind, and no tool, wake or background action is among its causes; anything else fails `NotAllowedError` with `person-required`. `window` is a press in the app's window while the page shows. `shortcut` is the press of a chord a live `globalShortcut` read registered (`@exact/global-shortcuts`), when the app's `device.global-shortcuts` line admitted that read: the agent's `tap @ref`, or the platform's hot key naming that read's registration. Until its last reader of that `id` and `keys` leaves, a registration keeps every cause admitted to it in a commit that stood: once a control's press or data code has read them too, no press of it carries `shortcut`. It stands for 5,000 ms on the session's clock from when the press arrived, hidden page included, and its release carries none. A mutation's `then` and a queued send keep it while it stands; a task, a timer or a sequence armed under it does not, nor does a resource's read, so a resource cannot read a listed source yet. No grant sets `pointer` yet.
+A call to a listed name is admitted only when the person's input that began it is of a listed kind, and no tool, wake or background action is among its causes; anything else fails `NotAllowedError` with `person-required`. `window` is a press in the app's window while the page shows. `shortcut` is the press of a chord a live `globalShortcut` read registered (`@exact/global-shortcuts`), when the app's `device.global-shortcuts` line admitted that read: the agent's `tap @ref`, or the platform's hot key naming that read's registration. `pointer` is a `globalpointerdown` or `globalpointerup` edge from a live `globalPointer` registration (`@exact/global-shortcuts`) admitted under `device.global-pointer` once its read answered `listening: true`. Until its last reader leaves, a registration keeps every cause admitted to it in a commit that stood: once a control's press or data code has read a `globalShortcut` too, no press of it carries `shortcut`. Timed input evidence (`shortcut` or `pointer`) stands for 5,000 ms on the session's clock from when the edge arrived, hidden page included (`globalShortcut`'s release carries none). A mutation's `then` and a queued send keep it while it stands, and a live registration source declaring `"raises": {"events": [...], "installed": "..."}` keeps it on the joining resource read (a refresh by an already-joined reader is not judged again, while data code is always refused); a task, a timer, a sequence, or a non-registration resource does not.
 
-The runner numbers each registration (LLP 1133.002 D14) and sends the number with every read of it, as `registration`. A package whose read installs a platform callback captures that number during the read and names it on each event the callback raises: Swift's `context.registration` with `context.emit(name, args, registration:)`, and Rust's `context.registration()` with `emit_for` or `desktop::activate_for`. Such an event runs under its registration's causes. A registration closes once no reader asks with its `id` and `keys`, a reader refused other keys included. A press carries `shortcut` only once an answer to the read said `registered: true`. A press naming a registration that has closed is dropped and journaled, one still waiting to be heard included, as is one naming a registration whose read was refused, failed or answered `registered: false`. Each press heard is owed one release, heard even after its registration closed, so a package names the registration on every release, one it sends when a held chord's registration closes included; a release with no press heard is dropped. An event that names no registration carries no input, and so does one naming a registration still open when a reload or an activated update replaced the runner, which the host may still hold; one naming a registration closed by then is dropped. A read must give `id` and `keys` as strings; data code's that does not is refused `TypeError`.
+The runner numbers each registration (LLP 1133.002 D14) and sends the number with every read of it, as `registration`. A package whose read installs a platform callback captures that number during the read and names it on each event the callback raises: Swift's `context.registration` with `context.emit(name, args, registration:)`, and Rust's `context.registration()` with `emit_for` or `desktop::activate_for`. Such an event runs under its registration's causes. A registration closes once no reader asks with its argument group (`id` and `keys` for `globalShortcut`, or the normalized options for a `"raises"` source). An event carries heard input only once an answer to the read said its installed field (`registered` or `raises.installed`) is `true`. An event naming a registration that has closed is dropped and journaled, one still waiting to be heard included, as is one naming a registration whose read was refused, failed or answered false. For `globalShortcut`, each press heard is owed one release, heard even after its registration closed, and an event naming no registration or a pre-reload registration carries no input; for a `"raises"` source, every listed event is an edge with no owed release, unnumbered or pre-reload events are dropped, and a runtime reset releases open `"raises"` registrations. A `globalShortcut` read must give `id` and `keys` as strings; data code's that does not is refused `TypeError`.
 
-Only plain listed rows are admitted: `request` is omitted or `false`, `sync` is absent, the source is neither built-in nor shared, the declared name is not reserved (`exact:*`, `#`, empty), and the row's merged settings carry only `origin`, `grants`, `nameGrants`, `unsupported`, `implementationTargets`, `implementationOverrides`, `owner`, and `from` naming itself. In the compiled plan, no placed package view or agent implementation (`"substitute": "implementation"`) may share its extension, and no other row may share its key or name it via a `sync` alias, an `agent` word, a runner-constructed name, or settings.
+Only plain listed rows are admitted: `request` is omitted or `false`, `sync` is absent, the source is neither built-in nor shared, the declared name is not reserved (`exact:*`, `#`, empty), and the row's merged settings carry only `origin`, `grants`, `nameGrants`, `unsupported`, `implementationTargets`, `implementationOverrides`, `owner`, `from` naming itself, an optional single non-asking `permission` object with `denied` and `whilePrompt` (no `requires`, `choices`, or wildcards, evaluated after input evidence without opening a ticket), and on a live source `raises` (`{"events": [...], "installed": "..."}`). In the compiled plan, no placed package view or agent implementation (`"substitute": "implementation"`) may share its extension, and no other row may share its key or name it via a `sync` alias, an `agent` word, a runner-constructed name, or settings.
 
 Web builds (JS and wasm), browser dev reloads and web boots refuse any main or entry plan with a listed row (`web-listed-input`); scalar `"origin": "input"` stays available on the web. `exact contract build` reports the same refusal for an app that ships on the web (named in `app.json`, by no platform named, or by an authored `web/Cargo.toml`), a game included, whose web build is the wasm target; an app that does not ship on the web keeps the shared bake and TypeScript checks. A widget's or a terminal's plan (`--entry`, `--surface terminal`) is not the web's, so its build reports no web refusal and checks `app.ts` as for an app the web does not ship. Native builds add `listedInput` to compatibility inputs and artifact requirements only when a plan carries a listed row, keeping unrelated cohorts unchanged.
 
@@ -5921,7 +5952,7 @@ empty detail pane and is laid out nowhere else. It also asks for the split as
 `"split"` does, except in an iOS tab, which splits only by `"split"` or a width on
 its first route. On a route the value is refused.
 
-```contract
+```text
 column navigationSplit="placeholder" align-items="center" justify-content="center" gap=8 padding=32
   text "No Book Selected" role="heading" aria-level=2
   text "Add or choose a book" color="-exact-secondary-label"
@@ -6731,7 +6762,7 @@ in 1970, and one stored is meaningless after a relaunch. Anything stored or sent
 `time.epochAtZero + performanceNow()` ([timer recipe](recipes/timer-that-survives-relaunch.md)). For the date, read the reserved
 `exactTime` source and add `time.epochAtZero + performanceNow()`. There is no
 `now()`: it is refused (`type-now-renamed`) with those two repairs. Its fields, which a shape declares as it reads them:
-`epochAtZero` (Unix milliseconds when `performanceNow()` read zero), `utcOffset` (minutes east
+`epochAtZero` (whole Unix milliseconds when `performanceNow()` read zero), `utcOffset` (minutes east
 of UTC), `locale` (BCP 47, the first preferred language), `formatLocale` (BCP 47, the
 regional format the platform's own formatters use: macOS and iOS's Region, so English
 with a Korean region is `en-US` and `en-KR`, with the hour cycle the user forces as
@@ -6842,8 +6873,8 @@ component App
 - **Ranges:** `animation-range` takes lengths and percentages of the timeline, and on a view
   timeline `cover`, `contain`, `entry`, `exit`, `entry-crossing` and `exit-crossing`, each
   with an optional length or percentage.
-- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours and
-  `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
+- **Paint rows only:** keyframes under a timeline animate opacity, transforms, colours,
+  `visibility` and `box-shadow`. Every host moves them in the scroll's own frame; the web leaves them to the
   browser, and a browser without scroll-driven animations shows the nodes' own values.
 
 Transform springs retain velocity when interrupted. An SVG path's `d` instead
@@ -7023,10 +7054,12 @@ updates the open menu in place: its checks, titles and subtitles, rows that come
 and an open submenu's header. Two UIKit limits apply on iOS: a row that hides only its
 submenu closes the whole menu, and a bar button's menu closes when the button's image
 changes. A long-press menu that a hardware keyboard's menu key opens is an edit menu,
-which UIKit cannot update, so it closes at every pick. The web already keeps a menu open
-until a row hides it. macOS, tvOS, Android,
-Linux and Windows close the menu at every pick, and it shows the new checks when it
-opens again.
+which UIKit cannot update, so it closes at every pick. Android and Linux also keep the
+menu open and redraw it after each pick. There a row whose `commandfor` or `popovertarget`
+invokes a popover or dialog closes the menu, also when its `press` has just set it. A Linux status
+item's menu is drawn by the desktop and closes at every pick.
+The web already keeps a menu open until a row hides it. macOS, tvOS and Windows close the
+menu at every pick, and it shows the new checks when it opens again.
 
 #### Ask Siri
 
@@ -7288,10 +7321,11 @@ and `close("<id>")` fire `close` alone, as a `command="close"` button does in a
 browser. iOS reports a hardware Escape at its alert as the Cancel's tap, so
 there it fires `close` alone.
 
-On the web's JS target, `cancel` runs before dismissal and a `cancel` action (or
-an action it calls) can call `preventDefault()` synchronously to cancel the
-browser's `cancel` event and keep the dialog open — for instance, to ask before
-discarding unsaved edits, then call `close("<id>")` on confirmation. HTML's
+On the web, Linux, Windows and Android, `cancel` runs before dismissal and a
+`cancel` action (or an action it calls) can call `preventDefault()` synchronously
+to keep the dialog open (on the web, by cancelling the browser's `cancel` event) —
+for instance, to ask before discarding unsaved edits, then call `close("<id>")` on
+confirmation. HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure)
 make Escape cancelable only while the window has history-action activation: a
 refusal consumes it and Escape grants none, so a second Escape with no click or
@@ -7303,12 +7337,15 @@ another commit is evaluating and settling its writes (for instance, a script
 reached during settlement calling `requestClose()`) cannot be refused: the `cancel`
 action joins that commit and the dialog closes. Host commands such as
 `focus("<id>")` run after that phase, so a close request from a DOM `focus`
-listener runs in its own commit and can still be refused. Support on other hosts
-is stated as each is finished: Linux and Windows
-already keep an authored modal open when no earlier work is due, whereas macOS,
-iOS, tvOS, Android, Terminal and the web's wasm target do not keep the dialog open
-(UIKit alerts and action sheets on iOS and tvOS already dismiss before queuing
-`cancel`).
+listener runs in its own commit and can still be refused. On macOS, iOS and
+tvOS, Escape, Command-period, tvOS Menu, a backdrop press under
+`closedby="any"` and an iOS sheet swipe ask `cancel` synchronously before
+dismissal and keep the dialog open when `cancel` calls `preventDefault()`
+(including `NSAlert` on macOS; on iOS and tvOS an alert-shaped `dialog` whose
+`cancel` calls `preventDefault()` presents as a sheet or top-layer dialog
+rather than `UIAlertController`, while a passive `cancel` keeps
+`UIAlertController`). Linux, Windows, Android and the web (JS and wasm) also
+keep the dialog open; Terminal does not yet.
 
 An alert that only tells ("Couldn't save the note." and OK) is a `text` and its
 one closing button, with no action: iOS's alert with that one button, macOS's
@@ -7500,6 +7537,11 @@ on the web, Apple, Android, Linux and Windows (on Android, Linux and Windows,
 its accepted border-box line rectangles mapped through its paragraph's `frame`
 mapping, with `provisional` true while an unrepainted paragraph layout change is
 pending; the terminal answers `unavailable`).
+`rangeFrame(id, start, end)` reads a UTF-16 caret or range rectangle in a `textarea`
+or a plain text `input` (`text`, `search`, `email`, `url`, `tel`) on the web
+(Chromium and Firefox when the browser supplies a verified caret rectangle; Safari
+answers `unavailable`), Apple, Android, Linux and non-hosted Windows; handle
+`unavailable` by falling back to `frame(id)`.
 `measure` is also `unavailable` for a box with no single size (an inline run, or
 one under `display: none`); on the web while a `keyframes` animation of a font's
 weight, stretch or variation settings plays in the box or above it, with no
@@ -7591,8 +7633,7 @@ the box and set no view props; write `object-fit` on the camera tag to configure
 viewfinder. A renamed spelling (`fontSize`) is refused whatever is declared. Do not
 turn a missing widget or canvas operation into invented Contract syntax.
 
-In an agent drive (a `*.test.contract` cannot set an extension's substitute with
-`prefer` yet), `@exact/camera` accepts
+In an agent drive or a `*.test.contract` test, `@exact/camera` accepts
 `prefer extension camera.picture={"path":"assets/test/card.jpg"}` for a still,
 or `prefer extension camera.clip={"path":"assets/test/walk.mp4"}` for a clip.
 Both name app assets. A clip is decoded once and loops on the session clock,
@@ -7602,7 +7643,7 @@ the same frame. On Android a video recording of the track records the clip's
 frames too; without a clip it writes a 300 ms fixture. A screenshot sequence follows that clock too. The journal
 records the clip's SHA-256, not its frames. Clear either preference with
 `=clear` before setting the other; setting both is refused in the journal.
-This works on Android, iOS, macOS and web; Linux has no camera substitute.
+This works on Android, iOS, macOS and web; Linux and Windows have no camera substitute.
 For a fixture shared across these hosts use H.264 MP4 and a web browser with
 H.264 WebCodecs support. See the [camera package's guide](../packages/camera/test/checklist.md#agent-pictures-and-clips).
 
@@ -7867,7 +7908,7 @@ orientation. The path may be direct or run through a branch, a `display` or a cl
 hides the node, a `for` key, a derive, a resource, state, a mutation, a child's prop, or
 an action that runs without the person: a task's, a sequence's `ended=`, that of an event
 the person does not make, such as an image's `load`, or that of a layout event (`resize`,
-`intersect`, `reachstart`, `reachend`, `transformgeometry`), which runs on the fact
+`intersect`, `reachstart`, `reachend`, `visiblerangechange`, `transformgeometry`), which runs on the fact
 whenever the view reads one. An action the person runs, by a press, a key, a scroll or
 focus, may read a fact, as a UIKit app chooses a popover or a sheet by its width when a
 button is pressed: it runs once per event, so it cannot feed back. A fact may decide
@@ -8949,7 +8990,10 @@ critical), 34 Low Power Mode, 35 card shown, 36 card dragging. A `ui-update` row
 bits 40–46 the users of Exact's frame clock, in any session of the process, asking for
 frames then: 40 the session's clock, 41 a list's offset correction, 42 a navigation
 reveal, 43 the scroll pump, 44 deferred heavy leaves, 45 a live SVG filter, 46 a
-textarea's resize grip; with none of them, UIKit or the system asked. These cached
+textarea's resize grip; with none of them, UIKit or the system asked. From iOS 18 the
+scroll pump asks UIKit for updates through an update link of its own, which it does
+only while no finger drags a scroller and none decelerates or animates a scroll, and
+bit 43 is the app session's pump asking so. These cached
 observations do not establish which activity caused the hitch.
 
 Save received text as `report.frame-health.json` if needed, then use
@@ -9542,7 +9586,8 @@ a sheet's dismissal, the pushed route popped, or on Android a return from anothe
 declared tab's root to the first declared tab; a refusal is a note, nothing to
 go back from fails),
 `screenshot "file"`, `expect tree has|missing "id"`, `expect disabled|enabled "id"` (a control's
-`disabled`; a `tap` on a disabled one fails its step on every host), `expect focused "id"` (the
+`disabled`; a `tap` on a disabled one fails its step on every host), `expect open|closed "id"`
+(whether a mounted `popover` or `dialog` is currently open), `expect focused "id"` (the
 node holding the keyboard focus), `expect layout "status-mark" height <= 24`
 (reads the presented box in viewport points), `expect layout "row" top >= layout "row-at" top + 2`
 (checks a minimum gap between boxes), `expect text "id" == "…"`
@@ -9634,7 +9679,7 @@ that restates a constant is weaker evidence than the user's actual sequence.
 | `column role="dialog" aria-modal=true` for a modal you lay out (`lower-dialog-role`) | A sheet, a route with `navigationPresentation="modal"` ([a navigation stack](recipes/navigation-stack.md)); a confirmation is `dialog role="alertdialog"`, opened with `showModal(id)` |
 | `image "symbol:heart" -exact-tint-color="-exact-secondary-label"`, which Apple draws in the text colour: a symbol is drawn in its `color` on every host, and `-exact-tint-color` colours a raster image or a native button's face (`lower-symbol-tint`) | `image "symbol:heart" color="-exact-secondary-label"` |
 | `` `${n} cards` ``, which reads "1 cards" (`lower-count-plural`) | The noun chosen by the number: `` `${n} ${n == 1 ? "card" : "cards"}` `` (`contract vocab plural`) |
-| `for p in posts` with `users.filter(u => u.id == p.userId)` in the row: every update walks posts × users, about 100 ms at 1,000 × 1,000 on a Mac (`lower-row-lookup`) | Join it in the data module: the source gives each post the field it reads (`userName`). A root `derive` evaluates a small view-only join once per settlement; a child derive repeats it at each read. Both remain subject to the list-step bound |
+| `for p in posts` with `users.filter(u => u.id == p.userId)` in the row: every update walks posts × users, about 100 ms at 1,000 × 1,000 on a Mac (`lower-row-lookup`) | Join it in the data module: the source gives each post the field it reads (`userName`). A `derive` evaluates a small view-only join once per change of its inputs (per instance for a child derive), still subject to the list-step bound |
 | `for t in tokens` with an offset `tokens.slice(0, tokens.indexOf(t))…` in the row, or a `fn` that walks the list it is passed: each row's work grows with the list, and past 65,536 steps that binding is unset (`lower-row-own-list`) | Count it once in the data module: the source gives each token the field it reads (`at`) |
 | `RoundButton(label="Start quiz", …)`, cut to "Start q…" in its 80-point circle (`lower-round-button-label`) | The circle is for a word (Start, Stop, Lap); a screen's main action of more words is `button buttonStyle="filled"` with its `text` (`recipes/content-design.md`) |
 | `now = performanceNow()`, then `now` read in the same action (`analyze-read-after-assign`) | Bind it and read the local: `let stamp = performanceNow()`, `now = stamp`, then `stamp` |
@@ -10050,14 +10095,16 @@ history retains a toolbar bring none; an authored toolbar or sidebar can still
 supply one. With no toolbar of the session's own, `"display_override": ["window-controls-overlay"]`
 in `app.json` gives the page the platform's tall title row and its title-bar area,
 routes or not. The row's empty ground drags the window. Under the title bar, in that row
-or under `viewport-fit="cover"` alone, a standard native button never moves the window.
-On macOS 27 a click presses a box the page paints there (inside an `app-region="drag"`
-region, once the box says `no-drag`), and a drag from it moves the window and presses
-nothing, `no-drag` or not; a report on macOS 26.6 has the click lost without the row.
-A `dblclick` listener on a box there, or on one of its ancestors, runs instead of the
-window's own title-bar action (zoom, minimize or fill); ground with no listener keeps the
-action the person set. The Mac agent refuses a
-held contact's `move` from there.
+or under `viewport-fit="cover"` alone, a standard native button and any visible
+`app-region="no-drag"` box never move the window and take their own clicks and drags
+(nested `app-region="drag"` regions stay draggable). On macOS 27 a painted box there
+without `app-region="no-drag"` takes a click or double click without zooming the window,
+while a drag from it moves the window and presses nothing, and the Mac agent refuses a
+held contact's `move` from it; a report on macOS 26.6 has an unmarked painted click lost
+without the row, so mark custom title-bar controls `app-region="no-drag"`. A `dblclick`
+listener on a box there, or on one of its ancestors, runs instead of the window's own
+title-bar action (zoom, minimize or fill); ground with no listener keeps the action the
+person set.
 Elsewhere the area is undefined, so give it a fallback (`contract vocab titlebar-area`).
 A length's `var()` can name a design token, a defined host observation (`--exact-*`) or an
 author's `--name` property. Length calculations require a unit where a length is expected,
@@ -10083,17 +10130,24 @@ A box also takes CSS `transform` as a 2D function list (at most 32 of `matrix`,
 and angles, comma-separated arguments, no percentage in `translate`, no 3D functions,
 no three-argument `rotate`). It composes after the box's individual `translate`,
 `rotate` and `scale` rows about `transform-origin`: `T(origin) · translate · rotate ·
-scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). At rest it
-draws on the web, iOS, tvOS, macOS, Linux and Windows (on macOS an `iframe`, and a glass
-in a `glassGroup`, keep the list's translation, rotation and scale and draw upright);
-Android does not draw a box's `transform` list yet (`style-undrawn`, expo/exact#3322; a
-`transform` alone that lowers to `translate`, `rotate` and `scale` still draws
-everywhere). Animating `transform` in `keyframes` or `transition` is not built yet; use
-`translate`, `rotate` and `scale` for animated transforms.
+scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). It draws and
+animates in `keyframes`, `transition`, and `animation-timeline` on the web, iOS, tvOS,
+macOS, Linux, Windows and Android (on macOS an `iframe`, and a glass in a `glassGroup`,
+keep the list's translation, rotation and scale and draw upright; on Android a text field
+draws and takes touches with its box, but its selection handles, magnifier and
+accessibility bounds stay at the box's upright corner). In `keyframes` and `transition`,
+matching primitives interpolate linearly (keeping `skewX`, `skewY` and `skew` distinct),
+`none` and shorter prefixes pad with identity functions when no `matrix()` remains,
+mismatched suffixes decompose via 2D matrix decomposition, and a singular mismatched
+suffix flips discretely at 50% in `keyframes` and starts no transition in `transition`
+(CSS Transforms 1 §10, 2 §8). Route-picture `::view-transition-*` parts still take only
+`opacity`, `translate`, `scale` and `rotate`.
 
-Transitions animate translate/scale/rotate/opacity, box paint (color,
+Transitions animate translate/scale/rotate/transform/opacity, `visibility` (a change to
+`visible` flips at the start, a change to `hidden` at the end, gating painting, hit
+testing and accessibility on every host; `hidden` ↔ `collapse` snaps), box paint (color,
 background-color, border colors, -exact-tint-color, box-shadow), SVG paint/geometry
-and pixel heights. On Apple, numeric `height` transitions work with either
+and pixel heights. `@keyframes` also animates `visibility`. On Apple, numeric `height` transitions work with either
 `box-sizing`, without `interpolate-size="allow-keywords"`. An `auto` endpoint
 requires that opt-in and `box-sizing="border-box"`; automatic height transitions
 require one layout root and no registered content region. `width` and other general layout
@@ -10453,10 +10507,12 @@ box), as CSS's does; tvOS keeps its focus effect, which is how a remote
 moves. The card's `focusin` and `focusout`
 handlers hear the field's focus on every host without making the card a Tab
 stop. `focusout` also fires when focus moves between descendants and when the
-focused node is removed; use its `FocusEvent.relatedTarget` to identify a
-subtree exit. `stopPropagation()` ends Exact's dispatch of that focus event to
-further ancestor handlers (on the web, the browser goes on delivering the DOM
-event); autofocus delivers these events too, with IDs read when focus moves.
+focused node is removed; its `FocusEvent.within` is false only when focus left
+the card, whether or not the next element has an `id` (a menu that closes as
+focus leaves it tests `!e.within`). `stopPropagation()` ends Exact's dispatch
+of that focus event to further ancestor handlers (on the web, the browser goes
+on delivering the DOM event); autofocus delivers these events too, with IDs
+read when focus moves.
 An element with no visible focus fails WCAG 2.4.7. Tab still reaches it and its
 accessibility is unchanged. On an element itself, only `none` is admitted; inside
 `:focus-visible`, `outline` also accepts `<width> solid <color>` beside optional
@@ -10724,8 +10780,12 @@ in the brand's shape is a face you write on a `button` with no `buttonStyle`; a
 theme's (`lower-theme-tint`).
 A type token is CSS `font` syntax (`type.body = -exact-body/1.35 "InterVariable"`):
 `font="type.body"` writes only the longhands it names, so the text style's own
-weight applies where it names none, and a size in px is warned of
-(`forma-type-fixed`: it does not follow the person's text size). A family token
+weight applies where it names none. Its size (and line height) may also be a CSS
+math expression (`calc()`, `min()`, `max()`, `clamp()`) over `px` and `rem` (such
+as `max(23px, 1.3529rem)/1.2174 "Inter"` for a pixel floor that still grows with
+Dynamic Type and browser text size) or `min(<text style>, <px>)`; a constant `px`
+size is warned of (`forma-type-fixed`: it does not follow the person's text size).
+A family token
 is a stack (`family.text = "InterVariable", system-ui`), named by `font-family`.
 The checker validates family stacks in both token kinds even when no row reads
 them. Unsupported generics such as `cursive` are refused at the token's value.

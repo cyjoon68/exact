@@ -22,9 +22,10 @@ import { DRIVEN_NATIVE_HOSTS, driveStore, faultSpecOf, launchFacts, unsupportedP
 import { canUseWebPool, resolveTestWorkers, runOrderedPool } from './agent-test-pool.mjs';
 import { createWebTestPool } from './agent-web-pool.mjs';
 import { createPlanBuildCache } from './agent-web-plan.mjs';
+import { canCacheWebTestRun, createWebTestCache } from './agent-web-test-cache.mjs';
 import { faultPrefixKey } from '../host/web/faults.js';
-import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry } from './agent-launch-facts.mjs';
-export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry } from './agent-launch-facts.mjs';
+import { NO_FAILURES, failureMark, unarranged, churnLines, createEarlyFetchNote, leadingFaultStep, runFaultStep, evaluateFetchExpectation, listedEntry, ACTION_REFUSAL_STEPS, checkStepRefusals } from './agent-launch-facts.mjs';
+export { NO_FAILURES, failureMark, unarranged, churnLines, fetchExpectation, listedEntry, actionRefusals } from './agent-launch-facts.mjs';
 import { macAppGroup, macSandboxed } from './agent-build.mjs';
 import { resolveApp, scopeAppTarget, webDist as defaultWebDist } from './app.mjs';
 import { moduleDirectory, moduleRoster } from './launch-modules.mjs';
@@ -43,77 +44,8 @@ export {
   hasFetchPrefixSteps, loopbackOrigins, nativeFetchOrigins, pageOriginOf, resolveFaultPrefix, resolveNativeFaultOrigins,
 } from './agent-origins.mjs';
 
-/** The text `expect text` reads (kanban F19, shop F15): the node's own `text`, which is what it draws, else a checkbox's
- * `checked` as `true` or `false`, else a control's value (a select's options are its choices, not its text; LLP 1087
- * wizard trials), else its descendants' in order — the web's `textContent`, a button's label — else a field's value.
- * A descendant with a `text` speaks for what it holds: the kernel's hosts draw no run of a text that has a value, and
- * the web's tree gives such a text its runs' words too (agent.js). A `text` that draws nothing reads as "".
- * `nodes` is a `tree` reply's, in preorder. */
-export function textOf(nodes, node, live = false) {
-  if (node.props.text != null) return node.props.text;
-  // A checkbox or switch (only those take `checked`): `true` or `false`.
-  if (node.type === 'Control' && node.props.checked != null) return String(node.props.checked);
-  if (node.type === 'Control' && node.props.value != null) return node.props.value;
-  const runs = runsOf(nodes, node, live);
-  return runs.length ? runs.join('') : node.props.value ?? (/^(Text|SvgText|SvgTSpan)$/.test(node.type) ? '' : undefined);
-}
-// The descendants' texts `textOf` joins. `live`: only what an active screen shows (a covered descendant's text is not
-// this node's name).
-function runsOf(nodes, node, live = false) {
-  const runs = [];
-  for (let i = nodes.indexOf(node) + 1, under = Infinity; i < nodes.length && nodes[i].depth > node.depth; i++) {
-    if (nodes[i].depth > under) continue;
-    under = Infinity;
-    if (nodes[i].props.text == null || live && nodes[i].inactive) continue;
-    runs.push(nodes[i].props.text);
-    under = nodes[i].depth;
-  }
-  return runs;
-}
-
-/** The node a test's target names in a tree: a covered screen's copy only when no active one carries it (shop F16). */
-const targetNode = (nodes, target) => { const matches = nodes.filter((n) => n.props.testId === target); return matches.find((m) => !m.inactive) ?? matches[0]; };
-
-/** `expect text <target> == <value>` over a `tree` reply's nodes: null when it holds, else `{ message }` — with
- * `unshown` when the tree's text is right but the shipped app does not show the node: a header node the iOS
- * navigation bar leaves out, which the agent's own chrome still paints (LLP 1116 D2). No clock can change that. */
-export function textExpectation(nodes, target, value) {
-  const n = targetNode(nodes, target), got = n ? textOf(nodes, n) : undefined;
-  const runs = n && n.props.text == null && got !== n.props.value ? runsOf(nodes, n) : [];
-  const parts = runs.length > 1 ? ` (joined from its descendants: ${runs.map((r) => JSON.stringify(r)).join(' + ')}; to assert one, give that text its own testId)` : '';
-  if (got !== value) return { message: `text of "${target}" is ${n ? JSON.stringify(got) : `absent (no view carries that testId${unopenedHint(nodes)})`}, expected ${JSON.stringify(value)}${parts}` };
-  return n.unshown ? { message: `text of "${target}" is ${JSON.stringify(got)}, but ${n.unshown}`, unshown: true } : null;
-}
-
-/** `expect tree <present|missing> <target>`, as `textExpectation`: a node present in the tree that the shipped app does not show is not present. */
-export function treeExpectation(nodes, target, present) {
-  const n = targetNode(nodes, target);
-  if (!!n !== present) return { message: `expected testId "${target}" ${present ? 'present' : 'absent'}, it was ${n ? 'present' : `absent${unopenedHint(nodes)}`}` };
-  return present && n.unshown ? { message: `testId "${target}" is in the tree, but ${n.unshown}`, unshown: true } : null;
-}
-
-/** Whether a tree node is a disabled control: every host's tree reports the prop as `true`. `aria-disabled`
- * (`accessibilityDisabled`) reads as disabled for an expectation, but its press still dispatches, so only
- * a truly disabled control has its press refused (`refuseDisabled`). */
-const propTrue = (n, key) => n?.props?.[key] === true || n?.props?.[key] === 'true';
-const isDisabled = (n) => propTrue(n, 'disabled');
-const readsDisabled = (n) => isDisabled(n) || propTrue(n, 'accessibilityDisabled');
-
-/** `expect disabled|enabled <target>` (LLP 1116.010 D3): null when the control the target names is as asked, else `{ message }`. */
-export function disabledExpectation(nodes, target, disabled) {
-  const n = targetNode(nodes, target), word = disabled ? 'disabled' : 'enabled';
-  if (!n) return { message: `expected "${target}" ${word}, no view carries that testId` };
-  return readsDisabled(n) === disabled ? null : { message: `expected "${target}" ${word}, it was ${disabled ? 'enabled' : 'disabled'}` };
-}
-
-/** `expect focused <target>`: null when a node the target names holds the focus, which every host's tree marks
- * (`focused`), else `{ message }` naming what holds it. */
-export function focusedExpectation(nodes, target) {
-  if (nodes.some((n) => n.props.testId === target && n.focused)) return null;
-  const holder = nodes.find((n) => n.focused);
-  const was = !targetNode(nodes, target) ? 'no view carries that testId' : !holder ? 'nothing has the focus' : `${holder.props.testId != null ? JSON.stringify(holder.props.testId) : `${holder.type}#${holder.id}`} has it`;
-  return { message: `expected "${target}" focused, ${was}` };
-}
+import { disabledExpectation, focusedExpectation, isDisabled, openExpectation, targetNode, textExpectation, textOf, treeExpectation } from './agent-test-expect.mjs';
+export { disabledExpectation, focusedExpectation, openExpectation, textExpectation, textOf, treeExpectation } from './agent-test-expect.mjs';
 
 /** Read presented boxes in viewport points through targeted `layout <id>` reads. Both sides of a comparison use the same tree snapshot. */
 export async function layoutExpectation(s, nodes, st) {
@@ -694,7 +626,7 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, testCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
@@ -738,8 +670,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {
     const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
+    const cached = results.filter((r) => r.cached).length;
     if (properties.length) console.error(`properties on ${host}: ${propertyChecks} always line checks at boot, after authored inputs, reloads and clocks; ${propertyFalse} false${propertyChecks ? '' : '; not exercised'}`);
-    return { passed: results.length - failed - skipped, failed, skipped, results };
+    return { passed: results.length - failed - skipped, failed, skipped, ...(cached ? { cached } : {}), results };
   };
   const activeTests = tests.filter((t) => !unlaunched(t));
   if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
@@ -772,6 +705,10 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   const activePool = usePool ? (webPool ?? ownedPool) : null;
   const ownedPlanCache = host === 'web' && !elsewhere && plan && !activePool && !planCache ? createPlanBuildCache() : null;
   const activePlanCache = !activePool ? (planCache ?? ownedPlanCache) : null;
+  const cacheEligible = canCacheWebTestRun({ host, noCache, elsewhere, env: launched, atStep, atEnd, replayShots, replayLaunch, running, hasSharedServer, server, sharedCount: shared.length, reseeded, epoch, selected });
+  const resultCache = cacheEligible
+    ? await (testCache ?? createWebTestCache()).prepareRun({ selected, dist: webDist, explicitWebDist, plan, browserName, env, launched, url, size, scale, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage, fixedPort, chrome: bars, touch, ax: launchAx, granted, properties })
+    : null;
   let done = false;
   const timing = launched.EXACT_AGENT_TIMING;
   const runOne = async (t) => {
@@ -779,7 +716,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     const unrun = unlaunched(t);
     if (unrun) return unrun;
     const failures = [], expectedRefusals = [], index = n;
-    const refusalCursors = new Map(), personaJars = new Map();
+    const refusalCursors = new Map(), stepLogCursors = new Map(), personaJars = new Map();
     let end = null;
     // The app's server is the auth fixture: a sign-in held for its origin shows its whole URL, for `authorize` (LLP 1146 D4).
     const fixture = server ? { EXACT_AUTH_FIXTURE: new URL(server).origin } : {};
@@ -831,6 +768,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     // of the launch now running: a `reload` moves it on by the virtual time that launch reached (LLP 1116.009 D1).
     try { facts.epoch = launchFacts({ ...facts, env: env ?? {} }, host).epoch; } catch (e) {
       return { name: t.name, index: n, failures: [`${t.name}: ${lines.length ? `line ${lines.join(', ')}` : "the drive's launch flags"}: ${e.message}`] };
+    }
+    const cacheSlot = resultCache ? resultCache.lookup(t, file, { leadingNotes: notes }) : null;
+    if (cacheSlot?.hit) {
+      propertyChecks += cacheSlot.propertyChecks;
+      return cacheSlot.result;
     }
     for (const [i, origin] of shared.entries()) {
       const warning = backendClockNote(facts.epoch, clocks[i], origin);
@@ -979,10 +921,12 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
       failures.push(`${message}${failed}${pending.length ? ` (${pending.length} request${pending.length === 1 ? '' : 's'} still in flight: ${pending.join(', ')}; a reply lands at a \`clock\` step, as \`clock settle\`)` : ''}${held}`);
     };
     const held = new Map();
+    let testPropertyChecks = 0, touchedExternal = false;
     const checkProperties = async (state, step, index) => {
       const previous = held.get(s.session);
       for (const p of properties) for (const line of p.lines) {
         propertyChecks++;
+        testPropertyChecks++;
         if (!propertyHolds(line, state, previous)) {
           propertyFalse++;
           failures.push(await propertyFailure(p, line, state, previous, s, file, t.name, step, index, host));
@@ -1000,7 +944,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         const why = unsupportedPlatformView((await s.tree().catch(() => null))?.nodes, selected.manifest, scope, facts.platform, platformLine ?? 1, t.name);
         if (why) failures.push(`${t.name}: ${why}`);
       };
-      try { if (!failures.length) { await data(); await checkPlatformViews(); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
+      try { if (!failures.length) { await data(); await checkPlatformViews(); const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) failures.push(`${t.name}: before the first step: ${refused.join('; ')}`); } } catch (e) { failures.push(`${t.name}: waiting for the app's data before the first step: ${e.message}`); }
       if (properties.length && !beforeData && !failures.length) await checkProperties(await s.state(), { op: 'clock', arg: 'data', line: t.line }, -1);
       // A counted fault that matched no fetch fails the test at the line that armed it (LLP 1103 D3).
       // A table the host never made (no fetch consulted it) matched nothing either; an unreadable state is said so.
@@ -1130,7 +1074,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             }
             delivered(await s.type(st.target, text)); input = st.line; break;
           }
-          case 'reload': await reload(); refusalCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
+          case 'reload': await reload(); refusalCursors.clear(); stepLogCursors.clear(); expectedRefusals.length = 0; marks.clear(); visited.clear(); visited.add(s.session); await data(); await checkPlatformViews(); input = null; loaded = true; break; // a reload restarts the app in its first window alone
           case 'key': delivered(await s.type(st.target, { key: st.key, ...(st.phase ? { phase: st.phase } : {}), ...(st.for != null ? { for: st.for } : {}) })); input = st.line; break;
           // A held picker, by the node its answer arrives at or its capability (files F11); paths are the test file's.
           case 'pick': {
@@ -1229,6 +1173,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
           }
           case 'expect-disabled': {
             const f = disabledExpectation((await s.tree()).nodes, st.target, st.disabled);
+            if (f) await fail(`${at}: ${f.message}`);
+            break;
+          }
+          case 'expect-open': {
+            const f = openExpectation((await s.tree()).nodes, st.target, st.open);
             if (f) await fail(`${at}: ${f.message}`);
             break;
           }
@@ -1380,6 +1329,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             await checkProperties(state, delta ? { ...st, op: 'clock', arg: '+' + delta } : st, n);
           } else held.set(s.session, state);
         } : undefined);
+        if (closedAt == null && ACTION_REFUSAL_STEPS.has(st.op)) { const refused = await checkStepRefusals(s, stepLogCursors, peekLogs); if (refused.length) throw new Error(refused.join('; ')); }
       };
       for (const [n, st] of (failures.length ? [] : t.steps).entries()) {
         const at = `${t.name}: line ${st.line}`;
@@ -1392,7 +1342,8 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             if (next === 'stop' || next === 'done') break;
           }
         } catch (e) {
-          failures.push(`${t.name}: line ${current}: ${e.message}`);
+          const refused = closedAt == null && /Poisoned|is poisoned/.test(e.message) ? await checkStepRefusals(s, stepLogCursors, peekLogs) : [];
+          failures.push(`${t.name}: line ${current}: ${refused.length ? refused.join('; ') : e.message}`);
           break;
         }
       }
@@ -1428,6 +1379,7 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
         if (said.length) notes.push(`the data module logged${said.length > 8 ? ` (the last 8 of ${said.length})` : ''}: ${said.slice(-8).join(' | ')}`);
       } catch { /* advice only */ }
     } finally {
+      touchedExternal = Boolean(s?.carrier?.externalNetwork);
       if (!sessionClosed) {
         if (apk && !end?.keep && closedAt == null) await s.op({ op: 'clean_store', appId: id, store }).catch(() => {});
         // A window the test closed took its session (on macOS, the app) with it: nothing is left to close but the carrier.
@@ -1438,7 +1390,9 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
     if (failures.length && !reset) shared.forEach((o, i) => { if (heads[i] > 0 && atStart[i] != null) notes.push(sharedBackendNote(o, atStart[i], heads[i] - atStart[i])); });
     if (base && !end?.keep) rmSync(resolve(base, store), { recursive: true, force: true });
     else if (!base && !end?.keep) cleanRemoteStore({ host, appId: id, store, env: launched, udid: s.carrier?.udid, serial: s.carrier?.serial, apk });
-    return { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    const result = { name: t.name, index: n, ...(facts.platform ? { platform: facts.platform } : {}), failures, notes, ...(shots.length ? { shots } : {}), ...(end ? { end } : {}), ...(end?.keep ? { store } : {}) };
+    if (cacheSlot?.cacheable) resultCache.record(cacheSlot, result, { propertyChecks: testPropertyChecks, externalNetwork: touchedExternal });
+    return result;
   };
   try {
     await runOrderedPool(tests, effectiveWorkers, runOne, { onResult: landed, shouldStop: () => done, gate: effectiveWorkers > 1 ? gate : null });

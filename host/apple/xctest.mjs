@@ -115,13 +115,16 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/body-leading.contract'), '-o', env[`${prefix}_BODY_LEADING_PLAN`] = resolve(dir, 'body-leading.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/keyboard-geometry.contract'), '-o', env[`${prefix}_KEYBOARD_GEOMETRY_PLAN`] = resolve(dir, 'keyboard-geometry.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/drag-wire.contract'), '-o', env[`${prefix}_DRAG_WIRE_PLAN`] = resolve(dir, 'drag-wire.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/visibility-motion.contract'), '-o', env[`${prefix}_VISIBILITY_MOTION_PLAN`] = resolve(dir, 'visibility-motion.plan')]);
   if (prefix === 'TEST_RUNNER_EXACT') {
     contract([resolve(root, 'host/apple/tests/fixtures/media-cover.contract'), '-o', env[`${prefix}_MEDIA_COVER_PLAN`] = resolve(dir, 'media-cover.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family.contract'), '-o', env[`${prefix}_HEADER_FAMILY_PLAN`] = resolve(dir, 'header-family.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/header-family-hatch.contract'), '-o', env[`${prefix}_HEADER_FAMILY_HATCH_PLAN`] = resolve(dir, 'header-family-hatch.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/bar-item-weight.contract'), '-o', env[`${prefix}_BAR_ITEM_WEIGHT_PLAN`] = resolve(dir, 'bar-item-weight.plan')]);
+    contract([resolve(root, 'host/apple/tests/fixtures/bar-authored-face.contract'), '-o', env[`${prefix}_BAR_AUTHORED_FACE_PLAN`] = resolve(dir, 'bar-authored-face.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/sidebar-footer-scroll.contract'), '-o', env[`${prefix}_SIDEBAR_FOOTER_SCROLL_PLAN`] = resolve(dir, 'sidebar-footer-scroll.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/leaf-visibility.contract'), '-o', env[`${prefix}_LEAF_VISIBILITY_PLAN`] = resolve(dir, 'leaf-visibility.plan')]);
+    contract([resolve(root, 'host/apple/tests/fixtures/fullscreen-flight.contract'), '-o', env[`${prefix}_FULLSCREEN_FLIGHT_PLAN`] = resolve(dir, 'fullscreen-flight.plan')]);
     contract([resolve(root, 'host/apple/tests/fixtures/title-glass-pill.contract'), '-o', env[`${prefix}_TITLE_GLASS_PILL_PLAN`] = resolve(dir, 'title-glass-pill.plan')]);
     // LaunchColorIOSTests reads the build's XML and compiled catalogue as an app bundle.
     const fixtures = env[`${prefix}_LAUNCH_COLOR_FIXTURES`] = resolve(dir, 'launch-colors');
@@ -274,6 +277,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['prevent-focus', 'PREVENT_FOCUS'],
     ['accent-bars', 'ACCENT_BARS'],
     ['accent-tabs', 'ACCENT_TABS'],
+    ['tab-faces', 'TAB_FACES'],
     ['search-tabs', 'SEARCH_TABS'],
     ['beside-routes', 'BESIDE_ROUTES'],
     ['bar-insets', 'BAR_INSETS'],
@@ -301,6 +305,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
     ['split-grid', 'SPLIT_GRID'],
     ['split-ground', 'SPLIT_GROUND'],
     ['search-levels', 'SEARCH_LEVELS'],
+    ['visible-range', 'VISIBLE_RANGE'],
   ];
   for (const [name, key] of fixtures) {
     contract([resolve(root, `scripts/fixtures/${name}.contract`), '-o', env[`${prefix}_${key}_PLAN`] = resolve(dir, `${name}.plan`)]);
@@ -354,6 +359,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/check-dark-transition.contract'), '-o', env[`${prefix}_CHECK_DARK_TRANSITION_PLAN`] = resolve(dir, 'check-dark-transition.plan')]);
   // GroupedCustomHeadersIOSTests': section headers of an avatar beside a name.
   contract([resolve(root, 'host/web-js/conformance/grouped-settings.contract'), '-o', env[`${prefix}_GROUPED_SETTINGS_PLAN`] = resolve(dir, 'grouped-settings.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/grouped-reorder-grip.contract'), '-o', env[`${prefix}_GROUPED_REORDER_GRIP_PLAN`] = resolve(dir, 'grouped-reorder-grip.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/grouped-header.contract'), '-o', env[`${prefix}_GROUPED_HEADER_PLAN`] = resolve(dir, 'grouped-header.plan')]);
   // RestartListIOSTests': a restart over a route whose bar covers a virtualized list.
   contract([resolve(root, 'host/apple/tests/fixtures/restart-list.contract'), '-o', env[`${prefix}_RESTART_LIST_PLAN`] = resolve(dir, 'restart-list.plan')]);
@@ -403,6 +409,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([resolve(root, 'host/apple/tests/fixtures/bar-share.contract'), '-o', env[`${prefix}_BAR_SHARE_PLAN`] = resolve(dir, 'bar-share.plan')]);
   // AgentBarPointerIOSTests': a header of more buttons than an iPad's bar places.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-overflow.contract'), '-o', env[`${prefix}_BAR_OVERFLOW_PLAN`] = resolve(dir, 'bar-overflow.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/bar-overflow-face.contract'), '-o', env[`${prefix}_BAR_OVERFLOW_FACE_PLAN`] = resolve(dir, 'bar-overflow-face.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/bar-hosted.contract'), '-o', env[`${prefix}_BAR_HOSTED_PLAN`] = resolve(dir, 'bar-hosted.plan')]);
   // NavigationBarIOSTests': a header's title drawn as a face, in an ink per scheme.
   contract([resolve(root, 'host/apple/tests/fixtures/bar-face-scheme.contract'), '-o', env[`${prefix}_BAR_FACE_SCHEME_PLAN`] = resolve(dir, 'bar-face-scheme.plan')]);
@@ -415,6 +422,7 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   contract([backFontSplit, '-o', env[`${prefix}_BACK_FONT_SPLIT_PLAN`] = resolve(dir, 'back-font-split.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-back-guard.contract'), '-o', env[`${prefix}_SPLIT_BACK_GUARD_PLAN`] = resolve(dir, 'split-back-guard.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/split-placeholder.contract'), '-o', env[`${prefix}_SPLIT_PLACEHOLDER_PLAN`] = resolve(dir, 'split-placeholder.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/split-triple.contract'), '-o', env[`${prefix}_SPLIT_TRIPLE_PLAN`] = resolve(dir, 'split-triple.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/dialog-sheet-reads.contract'), '-o', env[`${prefix}_DIALOG_SHEET_READS_PLAN`] = resolve(dir, 'dialog-sheet-reads.plan')]);
   // ConfirmationAlertIOSTests': two confirmations that share a computed id.
   contract([resolve(root, 'host/apple/tests/fixtures/shared-dialog-id.contract'), '-o', env[`${prefix}_SHARED_DIALOG_ID_PLAN`] = resolve(dir, 'shared-dialog-id.plan')]);
@@ -461,6 +469,48 @@ export function compileFixtures(root, run, env, dir, prefix, appId) {
   // PositionAreaRegionIOSTests' pages: Chrome's position-area table, and mirrored.
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region.contract'), '-o', env[`${prefix}_POSITION_AREA_PLAN`] = resolve(dir, 'position-area-region.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/position-area-region-rtl.contract'), '-o', env[`${prefix}_POSITION_AREA_RTL_PLAN`] = resolve(dir, 'position-area-region-rtl.plan')]);
+  // PopoverAnchorInset{Mac,IOS}Tests: Chromium 159's popover block anchor() table + lifecycle/inline/RTL pages.
+  const anchorJsonPath = resolve(root, 'host/web/tests/fixtures/popover-anchor-inset.json');
+  env[`${prefix}_ANCHOR_INSET_JSON`] = anchorJsonPath;
+  const anchorTable = JSON.parse(readFileSync(anchorJsonPath, 'utf8'));
+  const anchorTableSrc = [
+    'component App',
+    '  action open(n: string)',
+    '    showPopover(`card-${n}`, source=`source-${n}`)',
+    '  action close(n: string)',
+    '    hidePopover(`card-${n}`)',
+    '  view',
+    '    main height="100%"',
+    '      scroll testId="page" position="absolute" inset=0',
+    '        box height=1200',
+    ...anchorTable.cases.flatMap(([, y, card, source], n) => [
+      `        button testId="open-${n}" press=open("${n}") appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0`,
+      `        button testId="close-${n}" press=close("${n}") appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0`,
+      `        box position="absolute" left=100 top=${y} width=40 height=20 ${source}`,
+      `          box id="source-${n}" testId="source-${n}" width=40 height=20`,
+      `        column id="card-${n}" testId="card-${n}" popover="manual" padding=0 border-width=0 ${card}`,
+    ]),
+  ].join('\n') + '\n';
+  const anchorTableFile = resolve(dir, 'popover-anchor-inset-table.contract');
+  writeFileSync(anchorTableFile, anchorTableSrc);
+  contract([anchorTableFile, '-o', env[`${prefix}_ANCHOR_INSET_TABLE_PLAN`] = resolve(dir, 'popover-anchor-inset-table.plan')]);
+  contract([resolve(root, 'host/apple/tests/fixtures/popover-anchor-inset-extras.contract'), '-o', env[`${prefix}_ANCHOR_INSET_EXTRAS_PLAN`] = resolve(dir, 'popover-anchor-inset-extras.plan')]);
+  const anchorRtlDir = resolve(dir, 'entries/anchor-rtl');
+  mkdirSync(resolve(anchorRtlDir, 'strings'), { recursive: true });
+  writeFileSync(resolve(anchorRtlDir, 'app.json'), JSON.stringify({ app: { id: appId, name: 'Anchor RTL' }, strings: { base: 'ar' } }));
+  writeFileSync(resolve(anchorRtlDir, 'strings/ar.json'), JSON.stringify({ card: 'RTL' }));
+  writeFileSync(resolve(anchorRtlDir, 'app.contract'), [
+    'component App',
+    '  action open',
+    '    showPopover("narrow", source="word")',
+    '  view',
+    '    main height="100%"',
+    '      button testId="open" press=open appearance="none" position="absolute" left=0 top=0 width=1 height=1 padding=0',
+    '      box id="word" position="absolute" left=100 top=80 width=40 height=20',
+    '      column id="narrow" testId="narrow" popover="manual" padding=0 border-width=0 top="anchor(bottom)" width=120 height=40',
+    '        text t("card")',
+  ].join('\n') + '\n');
+  contract([resolve(anchorRtlDir, 'app.contract'), '-o', env[`${prefix}_ANCHOR_INSET_RTL_PLAN`] = resolve(dir, 'popover-anchor-inset-rtl.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/event-records.contract'), '-o', env[`${prefix}_EVENT_RECORDS_PLAN`] = resolve(dir, 'event-records.plan')]);
   contract([resolve(root, 'host/apple/tests/fixtures/event-records-bars.contract'), '-o', env[`${prefix}_EVENT_RECORDS_BARS_PLAN`] = resolve(dir, 'event-records-bars.plan')]);
   const question = 'host/apple/tests/ExactKitTests/SnapshotFixtures/open-question';

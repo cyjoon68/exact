@@ -212,6 +212,7 @@ pub(crate) fn compatibility_id_inner(
         println!("cargo:rerun-if-env-changed=EXACT_BUILD_NUMBER");
         println!("cargo:rerun-if-env-changed=EXACT_TYPESCRIPT_PLACEMENT");
         println!("cargo:rerun-if-env-changed=EXACT_RUST_PLACEMENT");
+        println!("cargo:rerun-if-env-changed=EXACT_WEB_RENDER_TOOL");
     }
     // Unset is development: such a binary checks only an origin the
     // developer names (EXACT_UPDATE_ORIGIN), never the manifest's.
@@ -304,8 +305,15 @@ pub(crate) fn compatibility_id_inner(
     let other = crate::icon_rules::shipped(app_dir, plan, out.as_deref())?;
     let ships = other.as_ref().or(plan);
     let shipped = || ships.into_iter().chain(entries.values().map(|e| &e.plan));
+    // Some HTML renderers share a crate and build script with a Linux host.
+    let presentation =
+        if out.is_some() && std::env::var("EXACT_WEB_RENDER_TOOL").as_deref() == Ok("1") {
+            "web"
+        } else {
+            requested_platform
+        };
     let has_numbers = match (
-        crate::web_only::check(app_dir, Some(requested_platform), target, shipped()),
+        crate::web_only::check(app_dir, Some(presentation), target, shipped()),
         refuse_unrun_commands(shipped(), requested_platform, target),
     ) {
         (Ok(has_numbers), Ok(())) => has_numbers,
@@ -416,6 +424,22 @@ pub(crate) fn compatibility_id_inner(
         && shipped().any(exact_runner::uses::svg_element_uses_focus)
     {
         compat.inputs["svgShapeFocus"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
+    // An older Apple binary always dismisses a dialog before `cancel` can call `preventDefault()`.
+    if matches!(platform, "ios" | "macos" | "tvos" | "apple")
+        && !target.contains("watchos")
+        && shipped().any(exact_runner::uses::dialog_cancel_prevents_default)
+    {
+        compat.inputs["dialogCancelPreventDefault"] = serde_json::json!(true);
+        compat.id = compatibility_digest(&compat.inputs);
+    }
+    // Older native binaries do not dispatch `cancel` on presented routes when a dismissal is refused.
+    if platform != "web"
+        && !target.contains("watchos")
+        && shipped().any(routes::binds_modal_route_cancel)
+    {
+        compat.inputs["modalRouteCancel"] = serde_json::json!(true);
         compat.id = compatibility_digest(&compat.inputs);
     }
     if !target.contains("watchos") {

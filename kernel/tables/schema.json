@@ -1973,7 +1973,7 @@
       "name": "atoms",
       "kind": "str",
       "measure": true,
-      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `markup=\"markdown\"` text or textarea recognizes, the compiler's table of the `atom` declarations its `atoms` names, as JSON `[{name, link | prefix, role}]` (`link` a scheme with its colon, or `relative`). Not an authored value."
+      "_comment": "@ref LLP 1045.000 D1, D3: the inline atom kinds a `text` or `textarea` with `atoms` recognizes. The compiler encodes its declarations as JSON `[{name, link | prefix, role}]`, with `link` either a scheme with its colon or `relative`. Not an authored value."
     },
     {
       "id": 287,
@@ -2076,7 +2076,7 @@
       "id": 350,
       "name": "keepsMenuPresented",
       "kind": "bool",
-      "_comment": "@ref LLP 1115 §2 (what the author writes wins): on a menu's popover column (a menu or a submenu) or on one of its rows, whether a pick on the row leaves the menu open. The row's own value wins over its popover's, which reaches no submenu. Unset, a pick closes the menu, the platform's. A row that follows a link, opens something, or hides a menu it is in closes it anyway. iOS sets UIKit's `keepsMenuPresented` on the row and updates the open menu after each pick, except in the edit menu a keyboard's menu key opens; the web keeps a menu open until a row hides it, as before; macOS, tvOS, Android, Linux and Windows close it at every pick and ignore it."
+      "_comment": "@ref LLP 1115 §2 (what the author writes wins): on a menu's popover column (a menu or a submenu) or on one of its rows, whether a pick on the row leaves the menu open. The row's own value wins over its popover's, which reaches no submenu. Unset, a pick closes the menu, the platform's. A row that follows a link, opens something, or hides a menu it is in closes it anyway. iOS sets UIKit's `keepsMenuPresented` on the row and updates the open menu after each pick, except in the edit menu a keyboard's menu key opens; Android and Linux keep it open and redraw it after each pick, except at a row whose `commandfor` or `popovertarget` invokes a popover or dialog, and in a Linux status item's menu, which the desktop draws; the web keeps a menu open until a row hides it, as before; macOS, tvOS and Windows close it at every pick and ignore it."
     },
     {
       "id": 351,
@@ -3104,7 +3104,7 @@
       "default": "live"
     },
     "InlineSides": {
-      "_comment": "@ref LLP 1001 §1: how a padding or margin pair's left and right rows were written: `physical`, as `left` and `right`, or `logical`, as the inline start and end.",
+      "_comment": "@ref LLP 1001 §1: how a padding, margin or inset pair's left and right rows were written: `physical`, as `left` and `right`, or `logical`, as the inline start and end.",
       "values": [
         "physical",
         "logical"
@@ -4784,7 +4784,7 @@
       "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements (SVG's attribute grammar as its presentation attribute) and boxes (CSS's 2D function list, composed after `translate`, `rotate` and `scale`).",
       "hosts": [
         { "host": "macos", "on": "box", "fidelity": "best-effort", "why": "an `iframe`, and a glass in a `glassGroup`, keep the list's translation, rotation and scale and draw upright: AppKit places the web view and the glass by view geometry, which cannot shear (a glass the list turns or mirrors stays where layout put it, as with `rotate`; LLP 1055.000 D5)" },
-        { "host": "android", "on": "box", "fidelity": "none", "why": "a box's `transform` list does not draw on Android yet (expo/exact#3322, LLP 1055.000 D5)" }
+        { "host": "android", "on": "box", "fidelity": "best-effort", "why": "a text field draws with its box and takes touches where it is drawn, but its view, which places its selection handles, its magnifier, the keyboard's cursor anchor and the bounds TalkBack reports for it, stays upright and unscaled at its box's corner, as it does under `rotate` and `scale`; an Android view can be turned and scaled, never sheared (LLP 1055.000 D5)" }
       ],
       "cold": true
     },
@@ -6560,8 +6560,8 @@
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "ios", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
         { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
         { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
         { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
@@ -6575,8 +6575,8 @@
       "layout": true,
       "cold": true,
       "hosts": [
-        { "host": "ios", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
-        { "host": "macos", "fidelity": "none", "why": "anchor() popover insets are not placed on this host yet (LLP 1021 D2)" },
+        { "host": "ios", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
+        { "host": "macos", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers, alertdialog confirmations, and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
         { "host": "android", "fidelity": "best-effort", "why": "places an author-painted (background-color or background-image) non-menu card with literal block anchor() insets against a box or inline-run source; unpainted non-menu popovers, menu-shaped popovers, and subpixel edge rounding differ from Chromium (LLP 1021 D2, LLP 1035.001 D11)" },
         { "host": "linux", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" },
         { "host": "windows", "fidelity": "best-effort", "why": "places a non-menu card with literal block anchor() insets against a box or inline-run source; menu-shaped popovers and subpixel edge rounding differ from Chromium (LLP 1021 D2)" }
@@ -6608,10 +6608,19 @@
       "rare": true,
       "layout": true,
       "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the margin pair (`margin-inline-start`, `margin-inline-end`, `margin-inline`): `margin_left` holds the inline start and `margin_right` the end. Not inherited."
+    },
+    {
+      "bit": 325,
+      "field": "inset_inline_sides",
+      "terminal": "admit",
+      "codec": "enum:InlineSides",
+      "rare": true,
+      "layout": true,
+      "_comment": "@ref LLP 1001 §1 (\"Logical inline sides\"): `padding_inline_sides`, for the inset pair (`inset-inline-start`, `inset-inline-end`, `inset-inline`): `left` holds the inline start and `right` the end. Not inherited."
     }
   ],
-  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is `filter`, LLP 1003.002; 31 is a box's `clip-path`, LLP 1003.003), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
-  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (0..=26 as `Property`, or 30 for `clip-path`). For 0..=26, its components as f32: one, two for `scale` (x and y factors), four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). For tag 30 (`clip-path`, LLP 1003.003 D4) a kind u8 and its payload, where a length is f32 px then f32 percent and a fill rule is u8 (0 nonzero, 1 evenodd): 0 `none`; 1 `path()`: fill rule, count u16 (1..=2048), per command its absolute SVG verb u8 and its arguments, each f32 but an arc's two flags, u8 0 or 1; 2 `polygon()`: fill rule, count u16 (1..=1024), per vertex two lengths; 3 `inset()`: twelve lengths (the four edges, then the four horizontal radii, then the four vertical); 4 `circle()`: the centre's two lengths and a radius; 5 `ellipse()`: the centre's two lengths and two radii. A radius is u8 0 `closest-side`, 1 `farthest-side`, or 2 and a length. Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 visibility; 29 is CSS's `border-color` shorthand; 30 is a path's `d`, LLP 1055.000 D15; 31 is `filter`, LLP 1003.002; 32 is a box's `clip-path`, LLP 1003.003; 33 is `transform`, LLP 1055.000 D5), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (0..=27 as `Property`, 31 for `clip-path`, or 32 for `transform`). For 0..=27, its components as f32: one (for 27 `visibility`: 0 visible, 1 hidden, 2 collapse), two for `scale` (x and y factors), four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). For tag 31 (`clip-path`, LLP 1003.003 D4) a kind u8 and its payload, where a length is f32 px then f32 percent and a fill rule is u8 (0 nonzero, 1 evenodd): 0 `none`; 1 `path()`: fill rule, count u16 (1..=2048), per command its absolute SVG verb u8 and its arguments, each f32 but an arc's two flags, u8 0 or 1; 2 `polygon()`: fill rule, count u16 (1..=1024), per vertex two lengths; 3 `inset()`: twelve lengths (the four edges, then the four horizontal radii, then the four vertical); 4 `circle()`: the centre's two lengths and a radius; 5 `ellipse()`: the centre's two lengths and two radii. A radius is u8 0 `closest-side`, 1 `farthest-side`, or 2 and a length. For tag 32 (`transform`, LLP 1055.000 D5) a count u8 (0..=32; 0 is `none`), then per function a kind u8 and its finite f32 arguments: 0 `matrix()` (6), 1 `translate()` (2, px), 2 `scale()` (2), 3 `rotate()` (1, deg), 4 `skewX()` (1, deg), 5 `skewY()` (1, deg), 6 `skew()` (2, deg). Its Rust type lives in exact-motion; the kernel owns the bytes.",
   "_opcodes": "The closed wire-visible op list for EXWF frame revision 1. There is no op count on the wire; consumers iterate by validated lengths.",
   "opcodes": [
     {

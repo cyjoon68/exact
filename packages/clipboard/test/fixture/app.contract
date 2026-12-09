@@ -22,6 +22,7 @@ component Fixture
   action setCustom(value: string)
     custom = value
   mutation wrote as shape Line
+  mutation toolWrote as shape Line
   resource supported = supports() as shape Line
   resource mounted = readOnMount() as shape Line
   resource probed = probeOnMount() as shape Line
@@ -29,7 +30,10 @@ component Fixture
     send wrote = copy("read")
   action openURL
     send wrote = copy("readText")
+  action toolWrite
+    send toolWrote = copy("text")
   tool readClipboard writes "Try a clipboard read." = openURL
+  tool writeClipboard writes "Try a clipboard write." = toolWrite
   action contractCopy
     copyText("Contract copy")
   action copy(kind: string)
@@ -41,6 +45,8 @@ component Fixture
         text "Paste at caret"
       button press=paste testId="paste"
         text "Paste"
+      button press=copy("read-image") testId="paste-image"
+        text "Paste image"
       button press=openURL -exact-menu="view" aria-keyshortcuts="Meta+Shift+V" testId="open-url"
         text "Open URL from clipboard"
       button press=copy("pair") testId="read-pair"

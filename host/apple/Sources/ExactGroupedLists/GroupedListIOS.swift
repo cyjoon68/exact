@@ -386,6 +386,9 @@ final class GroupedListHost: GroupedLists {
     /// the hidden authored scroll, whose offset moves nothing on screen.
     func reveal(_ id: UInt32, port: (UIScrollView) -> CGRect) -> Bool? {
         if let (list, row) = list(drawing: id) { return list.reveal(row.view, inner: nil, port: port(list.collection)) }
+        #if os(iOS)
+        if let node = presenter.views[id], let (list, row) = reorderRow(for: node) { return list.reveal(row.view, inner: nil, port: port(list.collection)) }
+        #endif
         guard let node = presenter.views[id] else { return nil }
         var at: UIView? = node
         while let view = at {
@@ -404,6 +407,9 @@ final class GroupedListHost: GroupedLists {
     /// that port or the accessory is not shown; nil for any node this host
     /// does not draw, which the ordinary aim takes.
     func shown(_ node: NodeView) -> GroupedAim? {
+        #if os(iOS)
+        if let grip = shownGrip(node) { return grip }
+        #endif
         guard let (list, row) = list(drawing: node.id) else { return nil }
         guard let cell = list.cell(row.view), list.collection.bounds.intersects(cell.frame) else {
             return .refused("its cell is outside the list's port; scroll it into view first")
@@ -427,12 +433,14 @@ final class GroupedListHost: GroupedLists {
         }
         guard let cell = at as? GroupedCell, let row = cell.row else { return nil }
         #if os(tvOS)
-        let part = control == nil ? "cell" : "detail"
+        let part = control == nil ? "cell" : "detail", target = control != nil ? cell.target : nil
         #else
-        let part = control == nil ? "cell" : control is UISwitch ? "switch" : "detail"
+        let isReorder = control != nil && control === cell.drawnReorderControl
+        let part = control == nil ? "cell" : control is UISwitch ? "switch" : isReorder ? "reorder" : "detail"
+        let target = isReorder ? cell.grip?.id : (control != nil ? cell.target : nil)
         #endif
         var found: [String: Any] = ["row": Int(row), "part": part]
-        if control != nil, let target = cell.target { found["target"] = Int(target) }
+        if let target { found["target"] = Int(target) }
         return found
     }
 
@@ -554,15 +562,17 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// it in its box and UIKit's grounds are clear, so `transparent` shows what is behind the list around its cards.
     var writesGround = false
     /// In a split's list column beside its detail: UIKit's sidebar list, and on its material (GroupedSidebarIOS.swift).
-    var sidebar = false, onMaterial = false
+    /// `keepsPaneSelection` also covers a three-column split's supplementary list beside its detail.
+    var sidebar = false, onMaterial = false, keepsPaneSelection = false
     /// The collection view's background as this list last set it; nil while UIKit chooses it.
     private var setGround: UIColor?
     /// The owner content width when the list model was last updated (percentage section margins and
     /// `content-box` `min-height` depend on width alone, never y or height).
     private(set) var modelWidth: CGFloat?
-    /// Whether split sidebar or material state differs from what `update` last applied.
+    /// Whether split sidebar, selection-keeping, or material state differs from what `update` last applied.
     var sidebarStateChanged: Bool {
         material != onMaterial || host.presenter.navigation.showsAsSidebar(owner) != sidebar
+            || host.presenter.navigation.keepsSelection(owner) != keepsPaneSelection
     }
     /// The theme's roles this list last drew with (LLP 1095 D4): a new table
     /// (an update, a dev reload) configures every row and the layout again.
@@ -1000,7 +1010,10 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
     /// A standard row has a native frame even when its original view is hidden
     /// or its cell is offscreen. A carried descendant keeps its own exact box.
     func projectedRect(for node: NodeView) -> CGRect? {
-        if let row = rows.values.first(where: { $0.accessoryView == node.id || (!$0.custom && $0.target == node.id) }) {
+        if let row = rows.values.first(where: { $0.accessoryView == node.id || $0.replacedGrip == node.id || (!$0.custom && $0.target == node.id) }) {
+            #if os(iOS)
+            if row.replacedGrip == node.id, let cell = cell(row.view) as? GroupedCell, let control = cell.drawnReorderControl { return control.convert(control.bounds, to: collection) }
+            #endif
             if let control = accessory(row.view) { return control.convert(control.bounds, to: collection) }
             return source.indexPath(for: row.view).flatMap { collection.layoutAttributesForItem(at: $0)?.frame }
         }
@@ -1210,7 +1223,7 @@ final class GroupedListView: NSObject, UICollectionViewDelegate {
         switch row.accessory {
         case "disclosure":
             let always = row.accessoryView.flatMap { host.presenter.views[$0] }?.props["rowDisclosure"] == "always"
-            return sidebar && !always ? [] : [.disclosureIndicator()]
+            return keepsPaneSelection && !always ? [] : [.disclosureIndicator()]
         case "checkmark": return [.checkmark()]
         // A radio is the chosen row's checkmark, as a list of choices in
         // Settings has it (LLP 1115.000 D13.2); UIKit has no radio.

@@ -82,12 +82,13 @@ extension NavigationHost {
     /// `navigationBack`, named or empty).
     var hasStack: Bool { !presenter.carrying("navigationBack").isEmpty }
 
-    /// Whether the stack has anywhere Back could go: its route table
-    /// declares more than one location, or the window's route is pushed.
+    /// Whether the stack has anywhere Back could go: the root offers Back
+    /// (`navigationHistory`) and either its route table declares more than one
+    /// location or the window's route is pushed.
     /// A one-screen app has no chevron, as a hand-built one has none, until something
     /// pushes onto its stack (its one location with another query, or a
     /// location nothing matches); its toolbar is not held for Back until then.
-    var backPossible: Bool { !oneLocation || windowRoute?.pushed == true }
+    var backPossible: Bool { offers(back: true) && (!oneLocation || windowRoute?.pushed == true) }
 
     /// Whether the window's toolbar shows the chevron: the window's route,
     /// pushed or the first of its stack, did not ask for a screen with no
@@ -242,10 +243,14 @@ extension NavigationHost {
     /// refused. A sheet, an alert and a dialog keep their own.
     func closeFullscreen(_ event: NSEvent, in window: NSWindow?) -> Bool {
         guard event.type == .keyDown, !event.isARepeat, DialogHost.isCloseRequest(event),
-              let window, window === presenter.viewport.window, window.attachedSheet == nil,
-              presenter.ownsPagePresentationKeys(in: window),
-              presenter.alerts.modal == nil, presenter.dialogs.active == nil,
-              (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true,
+              let window, presenter.alerts.modal == nil,
+              (window.firstResponder as? NSTextInputClient)?.hasMarkedText() != true else { return false }
+        if window === popoverWindow, let base = routePopover?.base, base.props["closedby"] == "none" {
+            _ = dismiss(base)
+            return true
+        }
+        guard window === presenter.viewport.window, window.attachedSheet == nil,
+              presenter.ownsPagePresentationKeys(in: window), presenter.dialogs.active == nil,
               let selection, selection.at > 0, selection.stack.indices.contains(selection.at),
               let selected = presenter.views[selection.stack[selection.at]], selected.window === window,
               !selected.isHiddenOrHasHiddenAncestor,
@@ -261,11 +266,25 @@ extension NavigationHost {
     func agentBack() -> (way: String, refused: String)? {
         if let route = backFromRoute() { return route }
         if routerRoot != nil, back != nil { return ("route", goBack() ? "" : backWithheld) }
-        // A split's detail has no Back (LLP 1115.002 D4). A person leaves
-        // it by taking the selection off its row, and the pane's routes go
-        // as their stack goes back: that is the way back from it.
-        guard split.active, split.shown?.detail != nil else { return nil }
-        return ("route", split.closeDetail() ? "" : "the detail's stack did not go back: its navigationBack control is disabled or has no press handler")
+        // A split's detail and middle columns have no Back (LLP 1115.002 D4).
+        // A person leaves each by taking the selection off its row, and the pane's
+        // routes go as their stack goes back: that is the way back from them.
+        guard split.active else { return nil }
+        if split.shown?.detail != nil {
+            return ("route", split.closeDetail() ? "" : "the detail's stack did not go back: its navigationBack control is disabled or has no press handler")
+        }
+        if split.shown?.middle != nil {
+            return ("route", split.closeMiddle() ? "" : "the middle column's stack did not go back: its navigationBack control is disabled or has no press handler")
+        }
+        return nil
+    }
+
+    private func refuseDismissal(_ route: NodeView, _ reason: String) -> String {
+        presenter.session?.log("modal dismissal refused: \(reason)")
+        if presenter.views[route.id] === route, route.handlers.contains("cancel") {
+            personAct(in: presenter) { presenter.onCancel?(route.id) }
+        }
+        return reason
     }
 
     /// The platform's dismissal of a modal route: Escape or Command-period
@@ -275,12 +294,18 @@ extension NavigationHost {
     @discardableResult func dismiss(_ route: NodeView) -> String? {
         let route = presenter.dialogs.dismissalOwner(of: route)
         guard let selection, let root = presenter.views[selection.root] else { return "its stack has no navigation root" }
-        if NavigationRules.modalRefusesDismissal(closedby: route.props["closedby"]) { return "its closedby is \"none\"" }
-        guard let how = way(from: root, route) else { return "its navigationBack control is disabled or has no press handler" }
+        if NavigationRules.modalRefusesDismissal(closedby: route.props["closedby"]) {
+            return refuseDismissal(route, "its closedby is \"none\"")
+        }
+        guard let how = way(from: root, route) else {
+            return refuseDismissal(route, "its navigationBack control is disabled or has no press handler")
+        }
         if case .press(let id) = how, presenter.dialogs.active !== route, presenter.dialogs.entries.contains(where: { $0.routeBase === route }) {
             // A pushed child hides and gates the base's control. Dismissing its sheet still invokes that control's action.
             guard let control = presenter.views[id], !sequence(first: control as NSView, next: { self.presenter.menus.parent(of: $0) })
-                .contains(where: { ($0 as? NodeView)?.props["inert"] == "true" }) else { return "its navigationBack control is inert" }
+                .contains(where: { ($0 as? NodeView)?.props["inert"] == "true" }) else {
+                return refuseDismissal(route, "its navigationBack control is inert")
+            }
             presenter.commitPendingEdit()
             presenter.dispatchPress(id)
         } else { take(how, from: root, route) }

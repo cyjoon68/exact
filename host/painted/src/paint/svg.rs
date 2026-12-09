@@ -819,6 +819,7 @@ pub fn resolve_with(
     /// The host's values by node, as the scene asks for them.
     struct ByNode<'a, V> {
         kernel: &'a exact_kernel::Kernel,
+        presented: &'a dyn Fn(exact_kernel::ViewId) -> super::Presented,
         value: V,
         paths: &'a dyn Fn(exact_kernel::ViewId) -> Option<exact_motion::PathValue>,
         filters: &'a dyn Fn(exact_kernel::ViewId) -> Option<exact_motion::FilterValue>,
@@ -832,6 +833,9 @@ pub fn resolve_with(
         }
         fn filter(&self, key: NodeKey) -> Option<exact_motion::FilterValue> {
             (self.filters)(self.kernel.node_by_key(key)?.id)
+        }
+        fn transform(&self, key: NodeKey) -> Option<[f32; 6]> {
+            (self.presented)(self.kernel.node_by_key(key)?.id).svg_transform
         }
     }
     {
@@ -860,6 +864,7 @@ pub fn resolve_with(
                 Property::Rx => Value::scalar(v.svg[6]? as f64),
                 Property::Ry => Value::scalar(v.svg[7]? as f64),
                 p if Property::PAINT.contains(&p) => v.colors.value(p)?,
+                Property::Visibility => exact_kernel::motion::visibility_value(v.visibility?),
                 _ => return None,
             })
         };
@@ -869,6 +874,7 @@ pub fn resolve_with(
             content,
             &ByNode {
                 kernel,
+                presented,
                 value,
                 paths,
                 filters,

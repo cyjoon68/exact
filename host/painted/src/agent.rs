@@ -221,9 +221,9 @@ fn answer_line<D: DataSource>(p: &mut Presenter<D>, line: &str) -> String {
                     ",\"decorations\":{}",
                     serde_json::json!(decorations)
                 ));
+                p.boxes();
                 let presence: Vec<_> = p
-                    .boxes()
-                    .to_vec()
+                    .resolved_boxes()
                     .iter()
                     .filter_map(|b| {
                         let node = p.host().kernel().node(b.id)?;
@@ -685,6 +685,13 @@ pub(crate) fn tree_value<D: DataSource>(p: &mut Presenter<D>, line: &str) -> ser
                 continue;
             };
             row["focused"] = (p.focus() == Some(id)).into();
+            if let Some(node) = p.host().kernel().node(id) {
+                if node.props.str(exact_kernel::PropId::Popover).is_some()
+                    || node.props.str(exact_kernel::PropId::SemanticTag) == Some("dialog")
+                {
+                    row["open"] = p.is_top_layer_open(id).into();
+                }
+            }
             // What a field shows: typed text its bound value has not
             // replaced (LLP 1069.001 D4); a password's masked (#134).
             if let Some(node) = p.host().kernel().node(id).filter(|n| {

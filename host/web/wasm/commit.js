@@ -1,8 +1,8 @@
 import { AGENT_ADMITTED, views, retiredViews, presence, host, followedScrolls, motion, loadAfterPaint, root, agentMode, log, t0, readOut, writeIn, loadLiveTime, lists, arrange, pieces, loadGpuIfNeeded, afterNativePaint, deferFulfill, holds, agentKeepsStore, pendingStore, moduleReady, safelyFulfill, encoder, track, byTicket, forgettable, surfaceGranted, HOST_WORK_BASE64, loadPageNative, localAssetURL, controllers, pageFile, heldAsks, httpHelpers, now, postSurface, ask, picker, inflight, documentsGlue, frameNav, followScroll, messageFrames, messageViews, dropSurface, register, seek, settleFollow, pendingScrolls, rememberScroll, ownFollowed, releaseFollowed, collections, focusAutofocus, markScrollDocument, letGo, holdWake, holdOrientation, clocks } from "../glue.js";
 import { prepareContexts, positionContexts } from "./context.js";
-import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
+import { carry, pageTitle, pageSaid, navigation, noteFit, syncListItemRoles, listItem, settleValue, afterPaint, createGrantSet, rawGrantText, grantError, grantWords, scopedGrantSet, refusal, appRootFontSize, liveById, navigableURL, openBlank, sheetLeaves, dismissalLeaves, modalCommand, popoverCommand, runFocusCommands, inertAncestor, refitTexts, noteSymbolEffect, playSymbolEffects } from "../navigation.js";
 import { applyProps, nativeCreate, listView, appSource, syncMedia, forgetList, syncViewportFit, refreshSymbols, syncLists, blurDisabledFocus } from "./views.js";
-import { attach, rootStop } from "./input.js";
+import { attach, declare, rootStop } from "./input.js";
 import { flowBatch } from "./flow.js";
 import { loadOnce } from '../load-once.js';
 import { adoptVirtualRowPosition, syncVirtualRow, virtualRowFor, virtualRowRoleAttr } from "../navigation.js";
@@ -106,7 +106,7 @@ function apply(batch) {
     const wrapper = virtualRowFor(el);
     if (wrapper) (virtualRows ??= new Set()).add(wrapper);
   };
-  // Retire before teardown blur. Keep removed descendants attached to their removed parent for the outgoing focusout; presence reads leaving boxes before any op (LLP 1063).
+  // Retire before teardown blur; keep removed descendants attached for outgoing focusout. Presence reads leaving boxes before any op (LLP 1063), and `dismissalLeaves` marks a leaving popover early so parent `children` skips it.
   for (const op of batch.ops ?? []) {
     if (op.op === "hold") {
       declarations ??= new Map();
@@ -117,6 +117,7 @@ function apply(batch) {
       const el = views.get(op.id);
       if (el) {
         retiredViews.add(el);
+        dismissalLeaves(el);
         if (el.exactDrags || el.exactEarlyDrags || el.exactDrop) {
           el.exactRetired = true;
           if (globalThis.exact.documents?.retireDrags) globalThis.exact.documents.retireDrags(el);
@@ -662,7 +663,7 @@ function apply(batch) {
             forgetList(el);
             followScroll(el, false);
             messageFrames.delete(el);
-            if (!presence.live?.keeps(el) && !retiredViews.has(el.parentElement) && !sheetLeaves(el)) {
+            if (!dismissalLeaves(el) && !presence.live?.keeps(el) && !retiredViews.has(el.parentElement) && !sheetLeaves(el)) {
               el.remove();
             }
           }
@@ -718,7 +719,7 @@ function apply(batch) {
     // A new mover and its declaration can both be created in this batch; skip movers destroyed in the same batch.
     for (const [id, declared] of declarations) {
       const el = views.get(id);
-      if (el) el.exactPortalParent = declared == null ? null : (views.get(declared) ?? null);
+      if (el) declare(el, declared == null ? null : (views.get(declared) ?? null));
     }
   }
   navigation.project(root, log);
@@ -1391,7 +1392,7 @@ export function applyBatch(batch) {
     clocks.before?.();
     const timers = link ? navigation.withLink(link, () => apply(batch)) : apply(batch);
     letGo();
-    refitTexts();
+    refitTexts(true);
     playSymbolEffects();
     if (host.wakeLock) {
       holdWake();
@@ -1492,7 +1493,7 @@ export function settleGeometry(mode = 0) {
   } finally { settling = false; }
 }
 export const send = (len) => sendBatch(len).timers;
-export function sendBatch(len) {
+export function sendBatch(len, before) {
   host.sending++;
-  try { return applyBatch(JSON.parse(readOut(len))); } finally { host.sending--; }
+  try { const b = JSON.parse(readOut(len)); before?.(b); return applyBatch(b); } finally { host.sending--; }
 }

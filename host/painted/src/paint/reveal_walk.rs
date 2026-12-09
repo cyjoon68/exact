@@ -9,7 +9,7 @@
 
 use super::stage::Item;
 use super::{
-    bbox, effective_overflow, field, fixed, grid, intersect, paints, space, PaintOffset, Painter,
+    bbox, effective_overflow, field, fixed, grid, intersect, space, PaintOffset, Painter,
     Presented, Rect4, Shape,
 };
 use crate::image::order::score_rect;
@@ -351,8 +351,9 @@ impl State<'_, '_> {
             return;
         }
 
-        let paints_self = paints(self.scene.kernel, id, None);
-        if paints_self {
+        if matches!(node.node_type, NodeType::Image | NodeType::Video)
+            && super::visibility::paints_with(self.scene.kernel, self.scene.presented, id, None)
+        {
             self.record_if_picture(&node, rect, ts, clip_rect, zoom);
         }
 

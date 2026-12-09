@@ -288,10 +288,10 @@ forwarding from UIKit’s visible cells, header and footer is not implemented ye
 
 `portal="<id>"` shows an element written once inside the plain box with that `id`
 (`contract vocab portal`; [the recipe](recipes/keep-a-playing-video.md); LLP 1013.002).
-Every host keeps the element's state, and its press, pointer-button and key events
-bubble through where it is written; hover, focus on the web and the painted hosts'
-pan, swipe and long press still follow where it is shown. What each does with the
-element itself:
+Every host keeps the element's state, and its press, pointer-button, key and focus
+events bubble through where it is written; hover and the painted hosts' pan, swipe
+and long press still follow where it is shown. What each does with the element
+itself:
 
 | Host | The element as it moves | A video through the move | Shown nowhere |
 |---|---|---|---|
@@ -371,16 +371,14 @@ ship CSS anchor positioning, and the web host opts into the implicit source
 with `position-anchor: auto` as required by
 [Firefox 151](https://www.firefox.com/en-US/firefox/151.0/releasenotes/) and
 [Safari 27](https://webkit.org/blog/18325/webkit-features-for-safari-27-0/).
-Linux, Windows, and Android (for author-painted cards with `background-color`
-or `background-image`, LLP 1035.001 D11) place a non-menu card with literal
-block `anchor()` insets against a box or inline-run source (stretching an
-auto-width card between `left` and `right`, wrapping inside a single inline
-inset, and stretching between `top` and `bottom` when both block insets are
-authored); `contract vocab top` and `contract vocab bottom` record the
-remaining painted differences (`best-effort`). Apps shipping Apple targets
-receive an LLP 1159.000 `style-undrawn` build note until those hosts place
-block anchor insets; terminal entries refuse them with
-`terminal-anchor-inset`. See
+iOS, tvOS, macOS, Linux, Windows, and Android (for author-painted cards with
+`background-color` or `background-image`, LLP 1035.001 D11) place a non-menu
+card with literal block `anchor()` insets against a box or inline-run source
+(stretching an auto-width card between `left` and `right`, wrapping inside a
+single inline inset, and stretching between `top` and `bottom` when both block
+insets are authored); `contract vocab top` and `contract vocab bottom` record
+the remaining native differences (`best-effort`), and terminal entries refuse
+them with `terminal-anchor-inset`. See
 [the grammar](contract-grammar.md#literal-popover-anchor-insets) for the
 admitted forms.
 
@@ -3733,7 +3731,7 @@ production bake out of agent mode; a development build, a release build under an
 Seeds are whole numbers from 0 through 2^32 − 1, the range every host draws (LLP 1116.005 D5); an epoch is an ISO date, Unix milliseconds, or `now`: the machine's clock,
 read once by the driver at launch, for a drive against a live backend on real time (`snapback4 dev`). Native carriers pass
 `EXACT_AGENT_SEED`, `EXACT_AGENT_LOCALE`, `EXACT_AGENT_TIME_ZONE` and `EXACT_AGENT_EPOCH`
-(milliseconds), and `EXACT_AGENT_FORMAT_LOCALE` when given; direct agent launches can set these too. Web agent pages accept
+(whole, non-negative Unix milliseconds), and `EXACT_AGENT_FORMAT_LOCALE` when given; direct agent launches can set these too. Web agent pages accept
 `?agent=1&seed=42&locale=fr-CA&timeZone=America/Toronto&epoch=1790000000000` (and `&formatLocale=`).
 `agent` alone, or `agent=` with its empty value, asks for agent mode as `agent=1` does; any other value, `agent=0`
 among them, asks for none, and a production build ignores the parameter (LLP 1069.007 D2).
@@ -6595,18 +6593,34 @@ answers again when the displays or the window's display change;
 viewport (LLP 1178). The line is `device.window-management`; only the web
 asks, from a press. `getWindowBounds()`, a send, answers a `WindowBounds`:
 the outer frame's `screenX` and `screenY` in the display list's coordinates and
-its `outerWidth` and `outerHeight`, title bar included. macOS and the web answer
-it (on the web from the browser window, else `NotSupportedError`); Linux, Windows,
-iOS, Android and the terminal do not support it. [Recipe](recipes/displays.md);
+its `outerWidth` and `outerHeight`, title bar included. macOS, Windows, desktop
+Linux (X11; Wayland fails `NotSupportedError` because the compositor hides
+global window coordinates) and the web answer it (on the web from the browser
+window, else `NotSupportedError`); iOS, Android, tvOS and the terminal do not
+support it. [Recipe](recipes/displays.md);
 [docking a window](recipes/window-bounds.md).
 
 | host | read through |
 | --- | --- |
 | macOS | `NSScreen.screens` flipped at the primary's top, `visibleFrame` for the work area, `CGDisplayIsBuiltin`, `localizedName`; the pointer from `NSEvent.mouseLocation` |
 | web | the browser's `window.getScreenDetails()` (Chromium on the desktop), `screenschange`, `currentscreenchange`; no pointer (`NotSupportedError`); elsewhere `available: false` |
-| Linux | the one display the host fills: the KMS connector (`label` its name, `isInternal` for eDP, LVDS and DSI) or the headless buffer, at the host's scale; the pointer the host draws |
+| Linux | in a desktop window (Wayland or X11), each monitor winit lists, its work area the whole monitor, with no pointer (`NotSupportedError`); otherwise the one display the host fills (the KMS connector or the headless buffer, at the host's scale) and the pointer the host draws. For monitors and KMS connectors, `label` is the name and `isInternal` is true for eDP, LVDS and DSI |
 | Windows | `EnumDisplayMonitors` and `GetMonitorInfoW` (`rcMonitor`, `rcWork` for the work area), each scale `GetDpiForMonitor`'s times the Text size setting, laid out into CSS pixels as Chromium lays monitors out, so the numbers are a page's in Chrome on the same machine; `label` (the EDID name, else empty) and `isInternal` from `QueryDisplayConfig` (an LVDS or DSI panel is internal here and not in Chrome); the pointer from `GetCursorPos`; `clientRect`, `clientX` and `clientY` from physical pixels over the window's own scale, which the Text size setting does not change. A run with no window (an agent's session) reports the buffer it paints as its one display, as the Linux host does |
 | iPadOS, Android | not built: `NotSupportedError` |
+
+### Name the control at a screen point (`@exact/desktop-accessibility`)
+
+With `device.accessibility`, `elementAtPoint({x, y})` returns the control's
+ARIA role, accessible name, desktop CSS-pixel frame, and owning app on macOS
+and Windows (LLP 1133.025 D1a). Pass `screenX` and `screenY` from the pointer
+as `x` and `y`. Check `accessibilityStatus()` on macOS and call
+`requestAccessibility()` from a foreground button when it reports `prompt`;
+cross-app accessibility requires an unsandboxed macOS build. Windows reports
+`granted` without prompting. Start the lookup from a press in a showing window,
+a registered global shortcut's press, or a global pointer button edge
+(`origin: { input: ["window", "shortcut", "pointer"] }`). See the
+[package](../packages/desktop-accessibility/README.md) for trust, coordinates,
+and agent drive options.
 
 ### Still desktop capture (`@exact/screen-capture`)
 
@@ -7866,7 +7880,9 @@ the `clipboard.read` grant, `await readText()` returns plain text (up to
 1 MiB of UTF-8), or an empty string when there is none. On Apple platforms and Android it takes
 the first item with plain text. Android rejects with
 `NotAllowedError` if the window lacks input focus. iOS controls permission to paste from another app. `await read()`
-returns clipboard items. Inspect `item.types` and call
+returns clipboard items, and `await read({ types })` restricts the read to the listed MIME types
+(`"text/plain"`, `"image/png"`), skipping unrequested representations and omitting items that hold none of them.
+Inspect `item.types` and call
 `await item.getType("text/plain")` for text. On Apple platforms, Android and the web,
 `await item.getType("image/png")` returns a temporary `app:/tmp/` PNG path. The host sanitizes each image within
 the 64 MiB and 64-million-pixel bounds. File access uses the app's ordinary
@@ -7920,37 +7936,41 @@ tag, text directly in a table, a table inside a paragraph, a second `body`,
 text after the body), CDATA, `svg`, `math`, `noscript` and a named character
 reference outside HTML 4's common set. It drops comments, as the other hosts do.
 Windows and a development bake with no target report
-`ClipboardItem.supports("text/html")` as false, and that bake reports
-`supports("image/png")` as false on every host.
+`ClipboardItem.supports("text/html")` as false; `supports("image/png")` is true
+on every target that writes (`macos`, `ios`, `web`, `android`, `windows`) and in
+a targetless development bake.
 
-Android does not write `image/png` or data given as a promise yet
-(expo/exact#1588). A `write` that names `image/png` rejects with
-`NotAllowedError` ("Type image/png not supported on write."), also when its
-data is a promise, and one that gives a promise for text rejects with
-`NotSupportedError`. Both reject when `write` is called, before it takes its
-place, so an earlier write still waiting is not superseded, and nothing is
-awaited. Types are checked across the whole call first, then promises, then
-sizes. `@exact/clipboard` exports `writeSupport()` and its synchronous form
-`writeSupportSync()`, which answer what a write may hold: `{ types, promised }`.
-The synchronous form answers only inside a data answer, on a native host that
-installs a synchronous call (Android, and Apple with an app module); elsewhere
-it throws. A build for one target answers the question when it is built.
-A development build that serves several hosts asks `writeSupportSync()` when
-`write` is called. In a browser, or where the host installs no synchronous
-call (Windows, Linux: the call fails with "NotSupportedError: no app native
-module is installed for native.call"), it refuses nothing. Where it cannot
-ask for any other reason (outside an answer, in background work) or the
-answer is an error, it refuses what Android refuses: promised data and
-`image/png`. On Windows a build for Windows refuses `text/html` by type,
-before its size is checked; a development build serving several hosts lets
-the binding check the size first, and the Windows host then refuses the type. In
-a build for tvOS or Linux, where the package writes nothing, the binding
-checks no types or promises: a `write` within the size bounds rejects
-`NotSupportedError`, as before, and one over them still rejects `DataError`
-before it is sent. A web page whose Trusted
-Types policy blocks HTML parsing needs a browser with `Document.parseHTML`
-to write HTML. Rust struct literals can omit unused clipboard item fields
-with `..Default::default()`.
+Android writes `text/plain`, sanitized `text/html`, sanitized `image/png`
+(served read-only through the host's unexported `Files` provider from a bounded
+8-file / 128 MiB cache in `cacheDir/exact.clipboard`, evicted oldest-first after
+a new image write succeeds; agent sessions keep private images in
+`cacheDir/exact.clipboard.session`), and promised `ClipboardItem` data
+(expo/exact#1588). Admitted package writes, Contract `copyText`, hosted
+`EditText` Copy/Cut, and canvas text-selection Copy share one monotonic write
+sequence: a later admitted write supersedes any earlier pending write with
+`AbortError` (even if its data promise never settles), while a refused call
+(such as a tool/wake origin, an ungranted `app:/` path, an unsupported type, an
+oversized payload, or a read-only/password/empty-selection field copy/cut) takes
+no place and supersedes nothing. `@exact/clipboard` exports `writeSupport()` and
+its synchronous form `writeSupportSync()`, which answer what a write may hold:
+`{ types, promised }`. The synchronous form answers only inside a data answer,
+on a native host that installs a synchronous call (Android, and Apple with an
+app module); elsewhere it throws. A build for one target answers the question
+when it is built. A development build that serves several hosts asks
+`writeSupportSync()` when `write` is called. In a browser, or where the host
+installs no synchronous call (Windows, Linux: the call fails with
+"NotSupportedError: no app native module is installed for native.call"), it
+refuses nothing. Where it cannot ask for any other reason (outside an answer, in
+background work) or the answer is an error, it falls back to the intersection
+admitted by the source's implementation targets. On Windows a build for Windows
+refuses `text/html` by type, before its size is checked; a development build
+serving several hosts lets the binding check the size first, and the Windows
+host then refuses the type. In a build for tvOS or Linux, where the package
+writes nothing, the binding checks no types or promises: a `write` within the
+size bounds rejects `NotSupportedError`, as before, and one over them still
+rejects `DataError` before it is sent. A web page whose Trusted Types policy
+blocks HTML parsing needs a browser with `Document.parseHTML` to write HTML.
+Rust struct literals can omit unused clipboard item fields with `..Default::default()`.
 
 On iOS, pass UIKit's write options in an optional second argument. Each
 applies to the entire item, including its plain-text fallback.
@@ -9351,6 +9371,15 @@ its geometric window reaches the first or last supplied row. With fixed content,
 the edge is the lead's start or the trail's end. An empty data collection fires
 neither event. A plain list lays out all its children and has no collection window;
 the Contract compiler refuses either handler there, on every target.
+
+`visiblerangechange` also belongs only to `list virtualized=true` with one direct
+keyed `for`. Its action receives `(start: number, end: number)`, the half-open
+0-based range of rows in the `for` that intersect the list's visible viewport
+(`rows.slice(start, end)`), excluding overscan, `keep-mounted` rows and fixed
+lead/trail content. It fires once when the list first has a port (`(0, 0)` when
+empty or when no data row intersects the viewport), then only when `(start, end)`
+changes on scroll, resize, row measurement or data change; scrolling within one
+row calls nothing.
 
 In a list with no fixed content, a loading or start-of-thread notice can be
 one more item of the `for`'s list, put first by a `derive`. The `for`'s root

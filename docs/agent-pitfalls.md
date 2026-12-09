@@ -13,11 +13,13 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 
 ## Component calculations
 
-- **A child derive still runs at every read.** Its body is compiled once per
-  use, without caching its value. Keep large calculations in a root derive
-  when readers should share the evaluated result. A binding's failing child
-  calculation unsets that binding; a root derive's failure refuses the commit.
-  (Instance expression tests and the form fixture pair, 2026-11-13.)
+- **A child derive caches per instance, lazily on first read.** Like a root
+  derive, it evaluates at most once per change of what it reads and gets its
+  own evaluation budget (both in views and in the component's actions). Because
+  it evaluates lazily on read rather than during settlement, a failing child
+  derive in a view binding unsets only that binding (and in an action refuses
+  that action), whereas a root derive's failure refuses the commit. Computed
+  prop arguments remain uncached at-read thunks.
 
 ## Layout
 
@@ -743,7 +745,9 @@ This list holds what the [agent guide](contract-for-agents.md)'s rules don't mak
 - **A sheet won't swipe down to dismiss.** It springs back (the log says "modal
   dismissal refused: …" and why). Cause: the sheet declares the root's `navigationBack`
   control and it is disabled, or the sheet has `closedby="none"`; a sheet with no such
-  control always swipes down (LLP 1115 D5). (`ModalIOS.swift`, `refusesDismissal`.)
+  control always swipes down (LLP 1115 D5). Each refused attempt runs the route's
+  `cancel=action`, which can open a save-or-discard `alertdialog` over the sheet.
+  (`ModalIOS.swift`, `refusesDismissal`.)
 - **A sheet's swipe down throws away the edit.** Cause: its Cancel is the root's
   `navigationBack` control (`id="back"`, as the examples name it), which a swipe down and
   the agent's `back` press, and this Cancel reverts. Fix: when a swipe down keeps the

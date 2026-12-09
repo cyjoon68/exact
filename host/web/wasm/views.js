@@ -3,7 +3,7 @@ import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } fro
 import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
 import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
 import { send } from "./commit.js";
-import { attach } from "./input.js";
+import { attach, declare } from "./input.js";
 import { loadOnce } from '../load-once.js';
 import { openPopover } from '../navigation.js';
 
@@ -321,7 +321,7 @@ export function blurDisabledFocus() {
   blurring = true;
   try {
     for (const el of host.disabledFocus.keys()) {
-      if (el === document.activeElement && el.matches(":disabled")) {
+      if (el === document.activeElement && (el.matches(":disabled") || el.hasAttribute("disabled"))) {
         el.blur();
       }
     }
@@ -345,7 +345,7 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
   } else if (el instanceof HTMLTextAreaElement && el.hasAttribute("data-decorations")) {
     loadDecorations(el);
   }
-  if (!(el instanceof HTMLTextAreaElement) || el.getAttribute("markup") !== "markdown" || markupPending.has(el)) {
+  if (!(el instanceof HTMLTextAreaElement) || (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) || markupPending.has(el)) {
     return;
   }
   markupPending.add(el);
@@ -356,17 +356,23 @@ export function syncMarkup(el, ariaDisabledAuthored = false) {
     }
     // Keep the native marked range until its final input has committed.
     markupPending.delete(el);
-    if (!live(el) || el.getAttribute("markup") !== "markdown") {
+    if (!live(el) || (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms"))) {
       return;
     }
     install(el, {
       live,
       replace(node) {
-        views.get(id)?.exactDrop?.retire();
-        views.get(id)?.exactUnload?.abort();
-        views.get(id)?.exactIntersect?.();
+        const from = views.get(id);
+        from?.exactDrop?.retire();
+        from?.exactUnload?.abort();
+        from?.exactIntersect?.();
+        from?.exactComposeClear?.();
         views.set(id, node);
         attach(node, id, el.exactHandlers);
+        // A moved field's editor is moved in its place, and its events go through the field's declaration.
+        if (from && "exactPortalParent" in from) {
+          declare(node, from.exactPortalParent);
+        }
       },
       // (the old node's first entry lets go: the new one is observed)
       select(node, payload) {

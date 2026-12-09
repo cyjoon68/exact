@@ -852,12 +852,18 @@ fn field_range_frame(
     start: f64,
     end: f64,
 ) -> GeometryAnswer {
-    // A text field, or a Markdown reader, whose atoms' pills answer
-    // (LLP 1045.000 D7).
+    // A textarea, a plain text input (`text`, `search`, `email`, `url`, `tel`),
+    // or a reader whose atom pills can answer (LLP 1045.000 D7, LLP 1114.007 D7).
     let field = kernel.node(view).is_some_and(|node| {
-        node.node_type == exact_kernel::NodeType::TextInput
+        (node.node_type == exact_kernel::NodeType::TextInput
+            && (node.props.str(PropId::SemanticTag) == Some("textarea")
+                || matches!(
+                    node.props.str(PropId::Type).unwrap_or("text"),
+                    "text" | "search" | "email" | "url" | "tel"
+                )))
             || (node.node_type == exact_kernel::NodeType::Text
-                && node.props.str(exact_kernel::PropId::Markup) == Some("markdown"))
+                && (node.props.str(exact_kernel::PropId::Markup) == Some("markdown")
+                    || node.props.str(exact_kernel::PropId::Atoms).is_some()))
     });
     let Some((start, end)) = range_offsets(start, end).filter(|_| field) else {
         return GeometryAnswer::UNAVAILABLE;
@@ -1333,7 +1339,7 @@ fn measure_ahead(
 ) -> Measured {
     let mut answers: Measured = Vec::new();
     let mut literal = None;
-    for instruction in crate::vm::instructions(plan.read_code(code).0).map_while(Result::ok) {
+    for instruction in crate::vm::transitive_instructions(plan, code).map_while(Result::ok) {
         match instruction.op {
             Opcode::Str => literal = Some(instruction.args[0] as u32),
             Opcode::Call

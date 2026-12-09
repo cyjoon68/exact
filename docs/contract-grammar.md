@@ -166,7 +166,11 @@ and the later value wins. Where they differ, the animation ends on the last
 block at 100%, as in Chrome. Lowering checks whether keyframe properties
 are animatable and constant-call values can be evaluated at compilation. A
 keyframe takes every property `transition` names but `height`, `d` and
-`filter` (`lower-keyframe-property`). Keyframes that move `clip-path` play on
+`filter` (`lower-keyframe-property`); `transform` takes CSS's 2D box grammar
+(at most 32 functions, no 3D functions, no percentages in `translate`, and no
+SVG three-argument `rotate`), plays on boxes and `animation-timeline`, and is
+refused on a route's `::view-transition-*` part (`lower-route-part`). Keyframes
+that move `clip-path` play on
 a box; an SVG element (`lower-animation-target`), a route's
 `::view-transition-*` part (`lower-route-part`) and an `animation-timeline`
 (`lower-timeline-row`) refuse them. An SVG element and an
@@ -357,15 +361,16 @@ and `exactViewport().displayMode` is `window-controls-overlay`.
 
 Under a Mac title bar AppKit keeps the title bar for moving the window, less the
 visible, enabled native controls that accept first responder, such as a standard
-button. A box the page paints there is not one. On macOS 27 a click presses it, in
-the overlay's row and under `viewport-fit="cover"` alone (inside an
-`app-region="drag"` region, once the box says `no-drag`), and a drag from it moves
-the window and presses nothing, `no-drag` or not. A report on
-macOS 26.6 has the click lost without the overlay, so use the overlay for a title
-row with custom pressables, and put what takes a drag of its own below the title
-bar. The Mac agent refuses a held contact's `move` that went down in that part of
-the title bar. The row's empty ground keeps the system's window drag and double
-click.
+button, and less any visible `app-region="no-drag"` box (whose own clicks and
+drags stay with the page, under both the overlay's row and `viewport-fit="cover"`
+alone, with nested `app-region="drag"` regions staying draggable). A painted box
+there without `app-region="no-drag"` stays in the window-moving region: on
+macOS 27 a click or double click presses it and a drag moves the window and
+presses nothing, and the Mac agent refuses a held contact's `move` from it. A
+report on macOS 26.6 has a click on an unmarked painted box lost without the
+overlay, so mark custom title-bar controls `app-region="no-drag"` and use the
+overlay for a tall title row. The row's empty ground keeps the system's window
+drag and double click.
 
 On Windows, the manifest can enable the overlay if the first plan loaded into
 the window declares an app region. The app extends into the title bar beside the native caption buttons.
@@ -597,7 +602,10 @@ literal whole number from 1 to 4,294,967,295 (with `scrollend` or `idle`), and
 (`lower-timer-wait`). On a task with `when` or `key=`, `after(expr, action)` may
 take a computed delay, read only when the gate turns true or `key=` changes
 (`key=` is how the delay is read again); a value that is not a whole number from
-1 to 4,294,967,295 refuses the arming commit (`TaskInterval`).
+1 to 4,294,967,295 refuses the arming commit (`TaskInterval`). `time.epochAtZero`
+is whole milliseconds on every host, while `performanceNow()` can carry a
+fractional part on live clocks, so wrap a delay derived from `performanceNow()`
+in `floor()` or `round()`.
 A `change(action)` schedule requires `key=` and accepts no timer options. It queues
 one action after the first active commit, a changed key or a reopened gate. Pending
 changes coalesce, a closed gate cancels them, and a refused action waits for another
@@ -1133,6 +1141,7 @@ step          = "tap" "midi" STRING ( HEX { HEX } | "clock" NUMBER NUMBER ) NL
               | "expect" "no" "failures" NL           (* nothing failed that the test did not arrange *)
               | "expect" "tree" ( "has" | "missing" ) STRING NL
               | "expect" ( "disabled" | "enabled" ) STRING NL  (* a control's `disabled` (LLP 1116.010 D3) *)
+              | "expect" ( "open" | "closed" ) STRING NL       (* whether a `popover` or `dialog` is open *)
               | "expect" "focused" STRING NL         (* the node that holds the keyboard focus *)
               | "expect" "sample" STRING "at" NUMBER NUMBER "==" STRING [ "within" NUMBER ] NL
               | "expect" "screenshot" STRING "matches" STRING NL
@@ -1336,7 +1345,11 @@ no live node carries the whole text as its `testId` or view id. `expect disabled
 (`enabled`) reads the control's `disabled`, which every host's tree carries (LLP 1116.010 D3).
 A `tap` on a disabled control does nothing, and fails its step on every host, `send is disabled`:
 say what the app refuses with `expect disabled`, then `expect enabled` once what enables it has
-happened. `expect focused "picker"` passes when that node holds the keyboard focus, as every
+happened. `expect open "menu"` (`closed`) reads the open state of a `popover` or `dialog` node
+from each host's tree (`[open]` / `[closed]` in `agent <host> tree`), so tests can assert that
+`showPopover`, `hidePopover`, light dismiss, `showModal` or `close` opened or closed a top-layer
+element even though the node stays mounted. Target the `popover` or `dialog` element itself.
+`expect focused "picker"` passes when that node holds the keyboard focus, as every
 host's tree marks it (`[focused]` in `agent <host> tree`): after a key moves the focus, or a
 dialog returns it.
 
@@ -2055,7 +2068,7 @@ says. Every roster function has a row and an example, and each example written
 | `performanceNow()` | Milliseconds on the runner's clock since this launch of the app (it restarts at 0 on every launch; the driver's clock under the agent, from 0), as the web's `performance.now()`, not `Date.now()`: the date is `time.epochAtZero + performanceNow()`, with `resource time = exactTime() as shape T` declared, and that sum is what anything stored or sent takes ([timer recipe](recipes/timer-that-survives-relaunch.md)). `now()` is refused (`type-now-renamed`, LLP 1109 D1) with both repairs. A read does not schedule a render, and a derive that reads it is not read again as time passes (when it is depends on the host's clock), so a value that follows the clock comes from a timer: keep the time in state that a `task … every` action writes | `performanceNow() - startedAt`, in a timer's action, is the milliseconds since `startedAt` |
 | `formatShortcut(chord)` | String in the reader’s keyboard notation, empty during server rendering | `formatShortcut("Mod+Shift+O")` gives ⇧⌘O on a Mac |
 | `formatTime(ms, offsetMinutes, "short" or "2-digit" or "iso")` | String; fixed offset east of UTC, in the [format locale](#formatting-by-locale) (`exactTime().utcOffset` is the zone's offset now, answered again when it changes). `"short"` is `Intl.DateTimeFormat`'s `{ timeStyle: "short" }`; `"2-digit"` is `{ hour: "2-digit", minute: "2-digit" }`, each locale's own pattern for it (`01:02 AM` in en-US, `凌晨01:02` in zh-TW); `"iso"` is locale-free 24-hour zero-padded ASCII `HH:MM:SS` (time of day only, `""` for invalid input or an offset outside ±1080 minutes) | `formatTime(1790000000000, 0, "short")` is `"2:13 PM"`; `formatTime(3720000, 0, "2-digit")` is `"01:02 AM"`; `formatTime(1790000000000, 0, "iso")` is `"14:13:20"` |
-| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again) (LLP 1102 §3.4). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([dates recipe](recipes/dates-and-days.md)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"` in en-US |
+| `formatDate(msOrDayKey, offsetMinutes, "medium" or "month-year" or "month-day" or "weekday" or "weekday-short" or "weekday-narrow" or "month" or "month-short" or "iso")` | String; format is a literal choice, not an expression containing `or`. `"medium"` is `Intl.DateTimeFormat`'s `{ dateStyle: "medium" }`, `"month-year"` `{ month: "long", year: "numeric" }`, `"month-day"` `{ month: "short", day: "numeric" }` (`Sep 21`, `21. Sept.` in de); five styles print one field alone in the locale's standalone form with no case change (LLP 1054.000.003 D2): `"weekday"` `{ weekday: "long" }` (`Friday`), `"weekday-short"` `{ weekday: "short" }` (`Fri`), `"weekday-narrow"` `{ weekday: "narrow" }` (`F`), `"month"` `{ month: "long" }` (`October`), `"month-short"` `{ month: "short" }` (`Oct`). A number is epoch milliseconds shifted by the offset; `"iso"` is the date at that wall time, `toISOString`'s date part at a whole-minute offset (a fractional offset's sub-millisecond wall time is not clipped again) (LLP 1102 §3.4). A string must be exactly `YYYY-MM-DD` in ASCII digits and a real Gregorian date in years 0001–9999; it keeps its calendar day regardless of the offset. Every style prints `""` for invalid input, years outside 1–9999, or a non-finite offset or one outside ±1080 minutes ([dates recipe](recipes/dates-and-days.md)) | `formatDate("2026-10-16", 0, "medium")` is `"Oct 16, 2026"`; `formatDate("2026-10-16", 0, "weekday-short")` is `"Fri"`; `formatDate("2026-10-16", 0, "month")` is `"October"` (en-US) |
 | `formatDay(then, now, offsetMinutes, "day" or "day-time" or "list" or "section")` | String; `then`'s day named from `now`'s, both at the one offset (its calendar days, so a DST change between them is not applied), in the [format locale](#formatting-by-locale) (LLP 1116.020 D8); in en-US: `"day"` is `Today`, `Yesterday`, `Tomorrow`, else `formatDate`'s `"medium"`; `"day-time"` adds ` at ` and `formatTime`'s time (`Today at 4:42 PM`, `Oct 11, 2026 at 4:42 PM`); `"list"` is Mail's and Notes' list label: the time today, `Yesterday`, the weekday two to six days back, else `10/11/26` (a later day too); `"section"` is a chat's day separator (LLP 1168.000 D5): `Today`, `Yesterday`, `Tomorrow`, the weekday two to six days either side, else `Thu, Oct 15`, with the year when it is not `now`'s (`Sun, May 4, 2025`). Pure: `now` is the app's ticked clock ([dates recipe](recipes/dates-and-days.md)); `""` when either instant is outside years 1–9999 | `formatDay(1790000000000, 1790000000000 + 86400000, 0, "day")` is `"Yesterday"` |
 | `formatNumber(n, "compact")` | String; admitted deterministic compact format (`1.2K`) | `formatNumber(1249, "compact")` is `"1.2K"` |
 | `formatNumber(n, "decimal")`, `formatNumber(n, "decimal", digits)`, `formatNumber(n, "percent")`, `formatNumber(n, "currency", code)` | String; `Intl.NumberFormat`'s deterministic forms in the [format locale](#formatting-by-locale) (LLP 1116 D8), in en-US: `"decimal"` is grouped with at most three fraction digits (`1,234.567`), and with `digits`, a whole number from 0 to 100, exactly that many (`minimumFractionDigits` and `maximumFractionDigits` both `digits`: `formatNumber(1, "decimal", 1)` is `1.0`, `1,0` in de), `"percent"` multiplies by 100 with none (`0.256` is `26%`), `"currency"` takes an ISO 4217 code and prints its symbol and fraction digits (`$1,481.47`, `-$5.00`, `¥1,235`, `CHF 5.00`; the codes are USD, EUR, GBP, JPY, CNY, INR, CAD, AUD, NZD, HKD, SGD, CHF, SEK, NOK, DKK, PLN, MXN, BRL, KRW, ZAR, TWD, ILS, PHP and VND). Each rounds the value's shortest decimal digits half away from zero, as `Intl` does (`1.005` is `$1.01`, where `toFixed` says `1.00`), and signs a negative zero (`-0`). The style is a literal; `code` and `digits` may be computed (`string` with `"currency"`, `number` with `"decimal"`): a literal is checked at compile time, and a computed code outside the 24, a computed count that is not a whole number from 0 to 100 (`-0` is `0`), or a non-finite `n` prints `""` (LLP 1054.000.003 D7/D9). A third argument is refused with `"compact"` and `"percent"` (`type-format-style`) | `formatNumber(1481.47, "currency", "USD")` is `"$1,481.47"` |
@@ -2075,6 +2088,8 @@ says. Every roster function has a row and an example, and each example written
 | `cos(rad)` | Number; `Math.cos`, CSS's `cos()`, computed as `sin` is (a point on a ring is `cx + r * cos(a)`, `cy + r * sin(a)`) | `cos(0)` is `1` |
 | `cbrt(x)` | Number; `Math.cbrt`, computed as `sin` is (`libm` on native targets; the web's `Math.cbrt` may differ in the last bits). Signed zero, negative inputs, infinities and NaN follow ECMA-262 | `cbrt(-8)` is `-2` |
 | `atan2(y, x)` | Number; `Math.atan2`, CSS's `atan2()`, computed as `sin` is (radians from the positive x-axis to `(x, y)`, e.g. an OKLCH hue `atan2(b, a)`). Signed zeros on both axes, infinities and NaN follow ECMA-262 | `atan2(0, 1)` is `0` |
+| `sqrt(x)` | Number; `Math.sqrt`, CSS's `sqrt()`. Correctly rounded IEEE-754 binary64 square root across all targets; signed zero (`sqrt(-0)` is `-0`), negative inputs (`NaN`), `+Infinity` and NaN follow ECMA-262 | `sqrt(9)` is `3` |
+| `exp(x)` | Number; `Math.exp`, CSS's `exp()`, computed as `sin` is (`libm` on native targets; the web's `Math.exp` may differ in the last bits). Signed zero (`exp(±0)` is `1`), infinities, overflow/underflow and NaN follow ECMA-262 | `exp(0)` is `1` |
 | `sum(xs)` | Number; a list of numbers added left to right from 0, as `xs.reduce((a, x) => a + x, 0)` (`sum([])` is `0`), a list step an item; `sum(xs.map(x => …))` totals a field | `sum([1, 2, 3])` is `6` |
 | `range(n)` | `number[]`; Exact's own, not the web's: the whole numbers from 0 to `n - 1` in order (`range(0)` is `[]`), a list step an item. `n` is a whole number at least 0: another literal is refused, and another computed value traps (`TypeMismatch`), refusing the commit that made it. `range(a, b)` is refused: the numbers from `a` are `range(b).slice(a)`, a window `range(n).slice(a, b)` | `range(4)` is `[0, 1, 2, 3]` |
 | `text.includes(substring)` | Boolean, case-sensitive literal substring | `"grocery".includes("roc")` is `true` |
@@ -2120,7 +2135,7 @@ says. Every roster function has a row and an example, and each example written
 | `t("key", name=value, …)` | Localized string; validates tables/placeholders | `t("greeting", name=user.name)` is the `greeting` string of the app's locale with `{name}` filled |
 | `frame(id)` | `Geometry`, actions only; last layout where the viewer sees it, as `getBoundingClientRect`: in the viewport, every scroll offset and transform applied | `frame("card").height`, in an action, is the card's height as drawn |
 | `scrollMetrics(id)` | `option<ScrollMetrics>`, actions only. Reports `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` in CSS pixels, as `scroll=` does. On the web (JS and wasm), painted hosts (Linux, Windows, Android) and Apple hosts (macOS, iOS, tvOS), mounted, visible scrollports answer even when their content fits. These include `scroll`, `scroll document=true`, `list`, boxes with `overflow` set to `auto`, `scroll` or `hidden`, textareas, Markdown editors and single-line text inputs, plus scrolling listbox `select` controls on the web. Virtualized lists report their measured and estimated extent without mounting more rows. On painted hosts, that extent includes overflow from authored transforms on mounted row content. Reorder previews leave the range unchanged. With a display attached on painted hosts, the acknowledged picture determines which boxes have a scrollport and supplies its dimensions and scroll range. A `resize=` action reads the layout that triggered it. Missing, hidden or leaving elements and boxes without a scrollport answer `none`, as do platform-hosted single-line text inputs on Apple, Android and Windows RichEdit. The terminal always answers `none`. | In an action, compare `scrollHeight` with `clientHeight` to detect vertical overflow before the first scroll. |
-| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's UTF-16 range as `Range.getBoundingClientRect()` (on a `text markup="markdown"`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, or with no host reader ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
+| `rangeFrame(id, start, end)` | `Geometry`, actions only; a textarea's or plain text `input`'s (`text`, `search`, `email`, `url`, `tel`) UTF-16 range as `Range.getBoundingClientRect()` (on a `text` with `atoms`, the union of the atom pills the range meets, [inline atoms](#inline-atoms-atom-atoms-atomfaces-atompress)): collapsed, the caret's rectangle; unavailable past the text, while composing, for non-plain-text inputs, or when the host cannot supply a verified rectangle ([decorations](#plain-textarea-decorations), LLP 1114.007) | `rangeFrame("composer", caret, caret)`, in an action, is where a mention popover goes |
 | `measure("id")` | `Geometry`, actions only; literal id, the border box as if `height` were `auto`, other styles kept (padding, border, `min-height`, `max-height`, insets): 0 for a bare box whose children are all absolutely positioned (a navigation root); motion in flight counts at its end (a `height` transition's end value, a layout transition's laid-out box); `unavailable` before the first layout, for an id no element has, for a box with no single size (an inline run, `display: none`) and, on the web, under a `keyframes` animation of a font axis in or above it; `frame` is the laid-out box | `measure("note").height`, in an action, is the note's natural height |
 | `elementFromPoint(x, y)` | `option<string>`, actions only; the `id` of the front-most of `frame`'s boxes at the viewport point, or of its nearest ancestor with one (DOM's `elementFromPoint(x, y)?.closest("[id]")?.id`): a box reaches as far as its `-exact-hit-slop`, ancestors' overflow clips apply, `pointer-events: none` and hidden boxes are passed over. The front modal's host-reported backdrop also hits where it accepts input, beneath later top-layer content | `elementFromPoint(x, y)`, in a pointer action, is `some("card-3")` over that card |
 | `elementsFromPoint(x, y)` | `string[]`, actions only; own ids of every hit box, including hit ancestors, front to back; id-less boxes skipped, with `elementFromPoint`'s clips, transforms and skips. The front modal's host-reported backdrop includes its own id once where it accepts input, beneath later top-layer content | `elementsFromPoint(e.clientX, e.clientY)` sees through an Inspect overlay |
@@ -2392,10 +2407,11 @@ each interpolation part of one value that also holds text, outside parentheses
 a concatenation, a `fn` or a `derive` that returns one) is refused
 (`lower-css-shorthand`): write the longhands, each of which may be computed. A computed
 single value (`padding=pad`) is every side's.
-`padding-inline-start`, `padding-inline-end`, `margin-inline-start` and `margin-inline-end`
-are CSS's logical inline sides (LLP 1001 §1), and `padding-inline` and `margin-inline` take
-one or two of them, start then end. The start is the left under the node's own `direction:
-ltr` and the right under `rtl`, so one row reads right in both directions:
+`padding-inline-start`, `padding-inline-end`, `margin-inline-start`, `margin-inline-end`,
+`inset-inline-start` and `inset-inline-end` are CSS's logical inline sides (LLP 1001 §1),
+and `padding-inline`, `margin-inline` and `inset-inline` take one or two of them, start
+then end. The start is the left under the node's own `direction: ltr` and the right under
+`rtl`, so one row reads right in both directions:
 
 ```text
 row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
@@ -2405,18 +2421,20 @@ row direction=(arabic ? "rtl" : "ltr") gap=12 padding-inline="16 8"
 
 Left to right the row pads 16 at the left and 8 at the right, its icon first; right to
 left, 16 at the right, where its icon now is. On one node a pair's left and right are
-written either physically or logically: beside a logical side, `padding` and `margin` stand
-only where they give left and right one value, as one, two or three values do
-(`padding=4 padding-inline-start=12`), and `padding-left` beside `padding-inline-end` is
+written either physically or logically: beside a logical side, `padding`, `margin` and
+`inset` stand only where they give left and right one value, as one, two or three values do
+(`padding=4 padding-inline-start=12`, `inset=0 inset-inline-start=12`), and a physical
+side (`padding-left` beside `padding-inline-end`, `left` beside `inset-inline-end`) is
 refused (`lower-logical-sides`) across the node, its classes, a class choice's arms and
-`@media` rows; write `padding-inline-start` for the `padding-left`. Where two declarations
-write one side the later wins, as in CSS. Beside a logical side the later may not be
-`none`: CSS then gives the side the earlier value, which a plan cannot. `padding=8
-padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`. A logical side
-is refused where a text its value spells, in any arm, interpolation or `+` part, reads an
-edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`): write it on
-that edge. A string computed at run time is placed as CSS places it. The block forms
-(`padding-block`) are not admitted: write `padding-top` and `padding-bottom`.
+`@media` rows; write `padding-inline-start` for `padding-left` or `inset-inline-start` for
+`left`. Where two declarations write one side the later wins, as in CSS. Beside a logical
+side the later may not be `none`: CSS then gives the side the earlier value, which a plan
+cannot. `padding=8 padding-inline-start=(on ? 16 : none)` is refused; write `(on ? 16 : 8)`.
+A logical side is refused where a text its value spells, in any arm, interpolation or `+`
+part, reads an edge's inset (`env(safe-area-inset-left)`, `var(--exact-keyboard-inset-bottom)`):
+write it on that edge. A string computed at run time is placed as CSS places it. The block
+forms (`padding-block`, `margin-block`, `inset-block`) are not admitted: write
+`padding-top` and `padding-bottom`, `margin-top` and `margin-bottom`, or `top` and `bottom`.
 An empty or whitespace-only string explicitly clears a style row: it keeps the
 author's declaration without an own value (inherited on inherited rows, otherwise
 initial). For example, `background-color=dot` with `dot` `""` overrides class and
@@ -2606,23 +2624,31 @@ current record against the composing text on the next paint. The web also report
 `painted`: false when the browser cannot paint OpaqueRange highlights, even though the
 snapshot is resolved.
 
-An action may call `rangeFrame(id, start, end)` for the `Geometry` of a textarea's UTF-16
-range, plain or `markup="markdown"` (source offsets), as DOM's
+An action may call `rangeFrame(id, start, end)` for the `Geometry` of a UTF-16 range in a
+`textarea` (plain or `markup="markdown"`, source offsets) or a single-line plain text
+`input` (`type` absent, `text`, `search`, `email`, `url` or `tel`), as DOM's
 `Range.getBoundingClientRect()` gives it: a collapsed range is the caret's rectangle where
 the caret is painted (width 0, the height of the text there: its font's content area, as
-Chrome measures it; an empty line's caret on that line, an empty field's at its start), a
-wider one the union of its lines' text boxes (a line break's empty box counted only when
-every box is empty), in viewport coordinates and not trimmed by scrolling or the field's
-clip. Offsets are truncated toward zero; a non-finite or negative offset, a start past the
-end, an end past the text, a missing or hidden field, composition, an `input`, and a host
-with no reader (Android, whose field is the platform's own; the terminal; a browser without
-`createValueRange` for a plain textarea) give `unavailable`. Linux and Windows read the
-field as they last painted it: its text boxes (its glyphs across, their font's content area
-down) through the transform it was painted with, bounded; a field placed by a perspective
-is `unavailable` there (Windows by construction, the same presenter, not yet run on
-Windows). The web measures an empty line's and an empty field's caret from a copy of the
-field's text laid out in its box, as Chrome's `createValueRange` answers those at the text
-before the line and at the viewport's origin. It reads the layout last drawn, so a `setRangeText` earlier in the same action is
+Chrome measures it; on a textarea, an empty line's caret on that line and an empty field's
+at its start), a wider one the union of its lines' text boxes (a line break's empty box
+counted only when every box is empty), in viewport coordinates and not trimmed by scrolling
+or the field's clip. Offsets are truncated toward zero; a non-finite or negative offset, a
+start past the end, an end past the text, a missing or hidden field, composition, masked or
+non-plain-text inputs (`password`, `number`, `date`, `color`, `checkbox`, `radio`, `range`,
+`file`), and a host without a verified reader (the terminal; Windows RichEdit-hosted
+single-line fields; a browser without `createValueRange` for a plain textarea) give
+`unavailable`. On the web, a plain text `input` answers from the browser's own value range
+or `caretPositionFromPoint` caret rectangle when it passes geometry checks, and
+`unavailable` otherwise (including empty inputs, scrolled-out or occluded offsets without
+`createValueRange`, and Safari/WebKit, which supplies no caret rectangle for text controls).
+Apple hosts read `UITextField` and `NSTextField` (active field editor when focused, Core
+Text layout when unfocused); Android reads its hosted `EditText` snapshot (cross-checked
+against the live `Layout` caret, unavailable under non-translation transforms); Linux and
+non-hosted Windows read the field as last painted through its paint transform (a field under
+a perspective is `unavailable`). On a textarea, the web measures an empty line's and an
+empty field's caret from a copy of the field's text laid out in its box, as Chrome's
+`createValueRange` answers those at the text before the line and at the viewport's origin.
+`rangeFrame` reads the layout last drawn, so a `setRangeText` earlier in the same action is
 not yet measured.
 
 ### Markdown: `markup`, `format`, `select`
@@ -2731,7 +2757,7 @@ and Android, which show the source, ignore it
 
 ### Inline atoms: `atom`, `atoms`, `atomFaces`, `atompress`
 
-An atom is a span of a Markdown source that the editor and the reader show as
+An atom is a span of source text that the editor and the reader show as
 one pill: a label that is not its source, an optional icon, a tooltip
 (LLP 1045.000). A caret cannot stand
 inside it, a selection takes it whole, Backspace at its end (Delete at its start)
@@ -2787,10 +2813,21 @@ component Composer
       outline-offset="-2px"
       border-radius="6px"
   ```
-- `atoms="a b"` on a `text` or `textarea` with `markup="markdown"` lists the
-  kinds it recognizes (`lower-atom-field`, `lower-atom-unknown`); two kinds with
-  one scheme, a shared prefix character, or both relative are refused
-  (`lower-atom-duplicate`).
+- `atoms="a b"` on a `text` or `textarea` lists the kinds it recognizes
+  (`lower-atom-field`, `lower-atom-unknown`). Two kinds with one scheme,
+  a shared prefix character, or both relative are refused
+  (`lower-atom-duplicate`). On the web, omit `markup="markdown"` or write
+  `markup="none"` for a plain field with pills. The declared forms still
+  match, including bracketed links with a declared scheme or relative kind.
+  All other text is literal, so `*word*` keeps its asterisks, `# heading`
+  stays text, and Return inserts only a newline. A plain textarea with atoms
+  counts UTF-16 source units for `maxlength` and sends `change` with the source
+  and selection when an edit commits on blur. Its `select` takes
+  `MarkdownSelection`, whose `atom` is the source of the selected pill and
+  whose `unavailable` lists all format commands. Selection offsets in a
+  plain reader count the pill's source in UTF-16 units. A plain textarea
+  takes either `atoms` or `decorations`. Native hosts require
+  `markup="markdown"` with `atoms`.
 - `atomFaces` takes `AtomFace(source, label, icon, title, color,
   backgroundColor, direction, ariaLabel)` records, keyed by an atom's whole source: equal
   source is one atom, and new text is a new key. An empty label is a link's text
@@ -2832,7 +2869,7 @@ component Composer
   KB of text, or 16 KB in 256 runs or more, a Markdown text being one run per
   piece.
 
-The web, macOS and iOS draw atoms in the editor and the reader (on Apple the
+With Markdown, the web, macOS and iOS draw atoms in the editor and the reader (on Apple the
 reader's pill draws icons, but no border, ring or `:hover` paint, and UIKit's smart
 delete takes one of the two spaces an atom's deletion leaves). In the editor,
 VoiceOver on macOS and iOS reads an atom's accessible name in place and its
@@ -2935,6 +2972,20 @@ On the web, a modal `dialog` stays in the top layer while its
 animation. Reduced motion closes it immediately. An unpositioned modal
 dialog uses the browser’s viewport positioning.
 
+A popover closed on the web by Escape, a click outside, `hidePopover`,
+`togglePopover` or another popover's opening plays its
+`-exact-exit-animation` inert, in a browser with CSS `overlay` (Chromium). It
+stays where it stood as it closed, at the size it had, even if its invoker goes
+meanwhile. As an `if`'s exit does, the exit follows the animations it already
+plays, which keep running; it is the exit written as the popover closed,
+whatever its `toggle` action writes then. Its `toggle` reports `closed` and
+focus returns as the exit begins; opened again meanwhile, it and its contents
+play their entrances from the start. An `if` that removes it during the exit
+lets the exit finish. A popover inside another that closes without an exit
+goes with it, as a view inside a removed one plays no exit. Firefox and Safari
+close it at once and say so once in the journal; reduced motion closes it at
+once in every browser.
+
 A text field, a checkbox or another form control takes a tap or a click
 itself, so an ancestor's `press` does not fire, in the page or in a dialog.
 That is the platform's rule on macOS and iOS (a hand-built screen's control
@@ -2959,9 +3010,9 @@ its `href` without reaching an ancestor's `press` handler.
 | One number | `timeupdate`, `durationchange` |
 | One number, then optionally an `InputEvent` | `change`, `input` on `type="range"` |
 | One `Picked[]`, then optionally an `InputEvent` | `change`, `input` on `type="file"` |
-| One `MarkdownSelection` | `select` on the Markdown editor (`textarea markup="markdown"`) |
+| One `MarkdownSelection` | `select` on a `textarea` with Markdown or atoms |
 | One `InputEvent` | `select` on a text field or any other `textarea` ([form controls](#form-controls-radio-inputevent-setselectionrange)) |
-| Two numbers | `pan`, `panrelease`, `heightrelease` |
+| Two numbers | `pan`, `panrelease`, `heightrelease`; `visiblerangechange` on `list virtualized=true` (half-open `[start, end)` row indices intersecting the visible viewport; `(0, 0)` when empty) |
 | Three numbers | `pinch`, `pinchrelease` (scale, viewport x, viewport y) |
 | A string, an `option<string>`, then optionally a `ReorderEvent` | `reorderdrop`, on a vertical `list virtualized=true` or a grouped settings list, whose reorder rows are keyed by strings: the dragged row's key, then the key it lands before (`none` at the end); an action taking one more parameter also hears `ReorderEvent { from, to }`, the two lists' `id`s (equal within one list; LLP 1094 D2) |
 | Four numbers | `transformgeometry` |
@@ -2973,7 +3024,7 @@ its `href` without reaching an ancestor's `press` handler.
 | Zero or one `ScrollDragEvent` (the action takes it or leaves it) | `scrolldragend`: the release velocity and where the scroll will stop (below) |
 | Zero or one `DragEvent` (the action takes it or leaves it) | `drop`, `dragenter`, `dragover`, `dragleave`, `dragstart`, `dragend`: `files` is `Picked[]` (empty outside `drop`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`) |
 | Zero or one `ClipboardEvent` (the action takes it or leaves it) | `copy`, `cut`, `paste`: `text` and `files` (`Picked[]`, each `path` a `doc:` handle with `width`, `height`, `duration` as `none`; empty outside `paste`) ([clipboard](#clipboard)) |
-| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none` |
+| Zero or one `FocusEvent` (the action takes it or leaves it) | `focusin`, `focusout`: `target` is the focused element's `id` (or `""`); `relatedTarget` is `some(id)` for the other element or `none`; `within` is whether the other element is the listening node or inside it |
 | Zero or one `Selection` (the action takes it or leaves it) | `selectionchange`, on a `text` ([text selection](#text-selection)) |
 | Zero or one `InputEvent` | `selectionchange` and `beforeinput`, on a plain text field |
 | Zero or one `MediaSessionActionDetails` (the action takes it or leaves it) | `seekbackward`, `seekforward`, `seekto`, `previoustrack`, `nexttrack`, `stop`, on an `audio` or `video` with `metadata=` ([media session](#media-session)) |
@@ -3002,16 +3053,19 @@ macOS and iOS, whether an action, an invoker button or Escape closed it. It take
 no payload. Closing an already-closed dialog fires nothing; removing a dialog or
 resetting the session does not fire `close`.
 
-A dialog's `cancel=action` runs on a user close request (Escape, Back, or a
-backdrop press under `closedby="any"`); `close(id)` and `command="close"` fire no
-`cancel`. On the web's JS target, `cancel` runs before dismissal, and calling
-`preventDefault()` synchronously inside `cancel` (or an action it calls) cancels
-the browser's `cancel` event and keeps the dialog open when that event is
-cancelable. Support on other hosts is stated as each is finished: Linux and
-Windows already honour `preventDefault()` on authored modals when no earlier work
-is due, whereas macOS, iOS, tvOS, Android, Terminal and the web's wasm target do
-not keep the dialog open (UIKit alerts and action sheets on iOS and tvOS already
-dismiss before queuing `cancel`). Under HTML's
+A dialog's `cancel=action` runs on a user close request (Escape, Back, a
+backdrop press under `closedby="any"`, or an iOS sheet swipe); `close(id)` and
+`command="close"` fire no `cancel`. On the web (JS and wasm), macOS, iOS,
+tvOS, Linux, Windows and Android, `cancel` runs before dismissal, and calling
+`preventDefault()` synchronously inside `cancel` (or an action it calls) keeps
+the dialog open; on the web it cancels the browser's `cancel` event when that
+event is cancelable. A `cancel` action that calls `close(id)` closes the dialog
+once, with one `close`. On macOS, `NSAlert` likewise stays open on Escape or
+Command-period; on iOS and tvOS, an alert-shaped `dialog` whose `cancel` action
+calls `preventDefault()` presents in a sheet or top-layer dialog rather than
+`UIAlertController` so `cancel` can be asked before dismissal (a passive
+`cancel` without `preventDefault()` keeps the native `UIAlertController`).
+Terminal does not keep the dialog open yet. Under HTML's
 [close-watcher rules](https://html.spec.whatwg.org/multipage/interaction.html#close-watcher-infrastructure),
 a refusal consumes the window's history-action activation and Escape grants none,
 so a second Escape with no click or typed input between fires a noncancelable
@@ -3025,6 +3079,19 @@ the `cancel` action joins that commit, as the action of any event dispatched the
 does, and the dialog closes. Host commands such as `focus(id)` run after that
 phase, so a close request dispatched from a DOM `focus` listener runs in its own
 commit and can still be refused.
+
+A presented route's `cancel=action` (a route with `navigationPresentation` of
+`"modal"`, `"popover"`, or `"fullscreen"`) runs with no payload when a user's
+dismissal attempt is refused by `closedby="none"` or a disabled or inert
+`navigationBack` control, while the sheet stays open so the action can present a
+confirmation (`showModal` on a `dialog role="alertdialog"`). It fires on an
+attempted swipe-down, popover outside tap, zoomed interactive dismiss, or agent
+`back` on iOS/iPadOS (`presentationControllerDidAttemptToDismiss`), on Escape,
+Command-period, refused backdrop click, or agent `back` on macOS, on a refused
+scrim tap, downward drag past the lowest detent, or refused system Back on
+Android/Linux/Windows, and on a refused Escape, outside click, or browser Back
+on both web targets. A dismissal that succeeds goes through the route's Back
+path without firing `cancel`.
 
 An `audio` is HTML's: `video`'s props and events without `poster`, `playsinline`
 or `playbackVisibilityThreshold`; no box unless `controls` (then Chrome's 300×54,
@@ -3776,7 +3843,8 @@ column key=move paste=pasteAt(selected) copy=copyCells cut=cutCells
 ```
 
 A Paste button or menu command can send a mutation whose data code calls
-`readText()` or `read()` from `@exact/clipboard` on macOS, iOS, Android and the web.
+`readText()` or `read(options?)` from `@exact/clipboard` on macOS, iOS, Android and the web
+(pass `{ types: ["image/png"] }` or `{ types: ["text/plain"] }` to read only those types).
 Android requires window focus and supplies `text/plain` and `image/png`.
 Declare `clipboard.read` in the data source's grants. A mount, tool, wake or
 headless session rejects with `NotAllowedError` and `person-required`.
@@ -3797,9 +3865,11 @@ Clipboard API's `write([new ClipboardItem({"image/png": path, "text/plain":
 text})])`, with an `app:/` path to a PNG (or at most 2 MiB of PNG bytes)
 and `writeText(text)`. The host writes a new PNG of the image's pixels, frame
 0 of an animation; convert another format first with
-`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS and iOS;
-Android writes `writeText` and text items (their strings must fit 256 KiB)
-and refuses `image/png` until expo/exact#1588's part 3;
+`storage.fs.compressImage(…, {type: "image/png"})`. Web, macOS, iOS and Android
+(Android holds an item's strings, including any image URI, to 256 KiB, serves
+sanitized PNGs read-only through its unexported `Files` provider in a bounded
+8-file / 128 MiB cache, and writes promised `ClipboardItem` data in per-call
+order across native Copy/Cut and `copyText`);
 Windows accepts the `app:/` path form and `writeText`, but refuses in-memory
 image bytes with `NotSupportedError`. A path's file is at most 64 MiB and
 its image at most 64,000,000 pixels. Windows offers registered `PNG` first,
@@ -4111,9 +4181,14 @@ textarea id="editor" value=source input=edited select=selected
 each ancestor handler. A wrapper with either handler gains no Tab stop. Both
 offer an optional `FocusEvent`: `target` is the focused element's `id` (empty
 when it has none), and `relatedTarget` is `some(id)` for the other element or
-`none` when there is none. `focusout` fires even when focus moves to another
-descendant of the same wrapper; compare `relatedTarget` to decide whether
-focus left the subtree. `stopPropagation()` ends Exact's dispatch of that event
+`none` when there is none. `within` is DOM's `currentTarget.contains(relatedTarget)`,
+answered for each handler: true when the other element (the one gaining focus
+for `focusout`, the one losing it for `focusin`) is the listening node or inside
+it, and false when there is none. An element a `portal` places elsewhere counts
+as inside the node that declares it, not the one that shows it. `focusout`
+fires even when focus moves to another descendant of the same wrapper; `within`
+tells that move from one that leaves the subtree, also when neither element has
+an `id`. `stopPropagation()` ends Exact's dispatch of that event
 to further ancestor handlers without stopping the DOM event on the web
 ([Events](#events)). Autofocus also delivers focus transitions;
 IDs reflect their value when focus moves. On a web page drawn before its runtime
@@ -4630,7 +4705,7 @@ argument validation. Use the working implementation when selecting arguments:
 | `requestFullscreen()` asks the session's window (or document root on the web) to enter full screen. On Windows the borderless window uses the entire current monitor, including the taskbar area. On macOS the window takes its own full-screen space, as ⌃⌘F and the green button give it; a window AppKit keeps out of full screen (a panel, or any window of an accessory app such as a drive's or a menu-bar app) refuses entry in the journal. On desktop Linux (Wayland or X11) the window asks the compositor or window manager for borderless full screen (Wayland updates `exactViewport().fullscreen` once the compositor confirms it; X11 reports the requested state at once). On the web (both JS and wasm targets) bare `requestFullscreen()` calls `document.documentElement.requestFullscreen()`, requiring transient user activation and journaling any unavailability or rejection without flipping `exactViewport().fullscreen`. Hidden or minimized windows and iOS, tvOS, Android, headless and DRM hosts refuse bare entry in the journal. `requestFullscreen(id)` takes one string and keeps the video's element-level full screen where supported (LLP 1042 §3). `exitFullscreen()` restores the previous window frame and state on Windows, leaves the session's full-screen space on macOS, asks the compositor/WM to leave full screen on desktop Linux, and calls `document.exitFullscreen()` on the web. On Windows and desktop Linux, an exit requested while the window is minimized restores the frame once the window returns (on Windows, also while hidden). On macOS a command that would reverse a transition still animating is refused in the journal, as AppKit ignores ⌃⌘F then. Repeated entry or exit is a no-op (LLP 1069.010). | [window command tests](../contract/cli/tests/it/window_commands.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `setWindowOpacity(opacity[, duration])` draws the macOS session's window at an opacity from 0 (unseen, still key and still hearing keys) to 1 (`NSWindow.alphaValue`). It can take a fade duration in milliseconds. A literal opacity outside 0–1 is refused (`type-window-opacity`). Other hosts refuse the command in the journal (LLP 1069.010). | [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `setWindowAlwaysOnTop(flag)`, `setWindowIgnoreMouseEvents(flag)`: one boolean each (`type-window-flag`). The session's window floats above ordinary windows on the current Space, or passes clicks to the window underneath. The Mac's; every other host refuses them in the journal | [floating window recipe](recipes/floating-window.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
-| `setBounds(bounds[, animate])`, `setAspectRatio(ratio)`: the session's window takes the outer frame a `DOMRect` gives, in one step or, with `true`, animated (`type-window-bounds`), and keeps its content to a width-to-height ratio, which 0 unlocks (`type-window-aspect`). The Mac's; every other host refuses them in the journal | [window bounds recipe](recipes/window-bounds.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
+| `setBounds(bounds[, animate])`, `setAspectRatio(ratio)`: the session's window takes the outer frame a `DOMRect` gives, in one step or, with `true`, animated (`type-window-bounds`), and keeps its content to a width-to-height ratio, which 0 unlocks (`type-window-aspect`). Supported on macOS, Windows and desktop Linux (Wayland resizes and journals a positioning refusal); every other host refuses them in the journal | [window bounds recipe](recipes/window-bounds.md), [window command tests](../contract/cli/tests/it/window_commands.rs) |
 | `hideWindow()`: the session's window put away with the app still running, as Electron's `BrowserWindow.hide`, for a menu-bar utility whose window goes once its work is done. On the Mac it is what the person's ⌘W does under `host.macos.window.keepRunning` or while a status item is placed: the window is ordered out, its session kept, `exactPage().visibilityState` reads `hidden` and `persisted` `true`, and the next bare `focus()`, Dock click or status-item press shows it as a restore (`restores`). Where the app would end without its window (neither, or a `navigate-new` app), it is refused in the journal and the window stays; `close()` still closes the window and ends the app. On Windows and Linux desktop windows (Wayland, and X11 checked under Xvfb) it is what the close button does under `host.windows.window.keepRunning` / `host.linux.window.keepRunning`, and refused in the journal without it. iOS, Android, DRM/headless Linux, and the web refuse it in the journal (LLP 1133.025 D4) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`WindowCommandsMacTests`](../host/apple/tests/ExactKitTests/WindowCommandsMacTests.swift) |
 | `startViewTransition()`: the action's commit cross-fades the whole window from how it looked before, as the web's `document.startViewTransition()` with the root's default animation, over 0.25 s. It takes no argument (`type-view-transition`). For a change that replaces most of the screen with no route of its own, such as a switch of the app's whole data set. The commit's own pushes and pops land without their own animation; a sheet or dialog it opens presents with its own. iOS runs `UIView.transition(with: window, options: .transitionCrossDissolve)`; a sheet the commit closes, or a dialog it closes with `close(id)`, slides out while what is beneath it cross-fades, and one that stays fades with the window. The Mac fades the window's content. iOS and the Mac fade under reduced motion too. The web (exact-web-js) runs the commit's tree update inside `document.startViewTransition`. It cuts under reduced motion or when a cancellable event is waiting for a mutation's `then` to run. The painted hosts (Linux, Android, Windows) draw the window's last frame over the commit and fade it out with CSS `ease`, the old look's share and the new look's adding up as the web's two images do; there the commit's own push or pop lands at once, a sheet keeps its own motion under the fade, and a plan that names `startViewTransition` keeps a drawing of each frame it shows to fade from. They cut under reduced motion, with a journal line, as the web does. The wasm web host cuts, with a journal line (LLP 1013.003) | [window command tests](../contract/cli/tests/it/window_commands.rs), [`ViewTransitionIOSTests`](../host/apple/tests/ExactKitTests/ViewTransitionIOSTests.swift), [`ViewTransitionMacTests`](../host/apple/tests/ExactKitTests/ViewTransitionMacTests.swift), [window transition test](../host/web-js/window-transition.test.mjs) |
 | `share(title=, text=, url=, files=)`: the system share sheet by the Web Share API's names, at least one of `text`, `url` and `files`, each its own item of the sheet (pass a picture alone to share only it, as a Share Card button does; `contract vocab share`); `url` absolute `http(s)`. `files=` lists `app:/` files, each behind the app's `fs.read` grant (on Apple a regular file of at most 64 MB, reached through no symbolic link), and `"#id"` entries: a PNG of that element as it is drawn now, at the display's scale, named by the share's `title` (else by the id) (iOS and macOS; the web refuses it, `share: refused: a picture of an element is not available on the web`, and Android refuses it, though it shares `app:/` files; Linux refuses files). A literal `#id` no element carries is refused here (`lower-share-picture`), a missing one at run time in the journal. Offer it where `exactPage()`'s `canShareFiles` and `canSharePictures` hold (LLP 1125 D12). The outcome is a journal line. A file the app opens as a database is not one to share: on Apple and Android the host opens and closes the file, which drops SQLite's locks on it ([How To Corrupt An SQLite Database File, §2.2](https://sqlite.org/howtocorrupt.html#_posix_advisory_locks_canceled_by_a_separate_thread_doing_close_)); share a copy made with `storage.fs` while the database is closed, or an export of its rows | [share corpus](../contract/corpus/share.contract), [Metronome](../apps/metronome/app.contract) |
@@ -4793,11 +4868,11 @@ templates and conditionals, queries outside the popover's own box,
 positions other than `fixed`, and combinations with `position-area`. A computed
 inset that evaluates to `anchor()` at run time is unset and journaled as
 `popover-anchor-inset`. Both web targets (JS and wasm) place these insets
-natively, and the painted hosts (Linux, Windows, and author-painted cards on
-Android) place a non-menu card with literal block `anchor()` insets against a
-box or inline-run source (`best-effort` in `contract vocab top`/`bottom`);
-Apple builds emit `style-undrawn` from the schema's `hosts` record (LLP
-1159.000), and terminal entries refuse them with `terminal-anchor-inset`.
+natively, and every graphical native host (iOS, tvOS, macOS, Linux, Windows,
+and author-painted cards on Android) places a non-menu card with literal block
+`anchor()` insets against a box or inline-run source (`best-effort` in
+`contract vocab top`/`bottom`); terminal entries refuse them with
+`terminal-anchor-inset`.
 
 ### Frame trace fields
 

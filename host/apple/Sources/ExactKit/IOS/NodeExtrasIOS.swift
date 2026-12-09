@@ -234,6 +234,7 @@ final class NodeExtras {
     var paintedThisTurn: Bool = false
     var placement: [Double]?
     package var symbolView: UIImageView?
+    package var symbolLayer: SymbolLayer?
     var symbolFound = false
     var symbolKey: String?
     var symbolRefusal: String?
@@ -367,9 +368,9 @@ extension NodeView {
               s["filter"] == nil, s["backdrop_filter"] == nil, s["mask_image"] == nil, s["clip_path"] == nil,
               s["background_image"] == nil, superview !== presenter?.root else { return false }
         if s["display"]?.string == "none" || s["visibility"]?.string == "hidden" { isHidden = hostHidden }
-        if kind == "image" || symbolView != nil { updateSymbol() }
+        if kind == "image" || hasSymbol { updateSymbol() }
         if textArea != nil { styleTextArea() }; if field != nil { applyFieldStyle() }
-        if !boxLayerDisplayed || drawsPaint || (kind == "image" && symbolView == nil) || firstDraw != nil { setNeedsDisplay() }
+        if !boxLayerDisplayed || drawsPaint || (kind == "image" && !hasSymbol) || firstDraw != nil { setNeedsDisplay() }
         return true
     }
     /// Whether resizing this view's bounds requires `NodeLayer.display()` instead of plain `CALayer` / `boxBorder` sizing.
@@ -585,7 +586,7 @@ extension NodeView {
         get { extras?.placement }
         set {
             if newValue != nil || extras != nil { more.placement = newValue }
-            if newValue != nil { Self.placedViews.add(self) }
+            setPlacedTracked(newValue != nil || placementHidden)
             (layer as? NodeLayer)?.drawnElsewhere = newValue != nil
         }
     }
@@ -616,6 +617,8 @@ extension NodeView {
         if picture.isHidden != hidden { CATransaction.begin(); CATransaction.setDisableActions(true); picture.isHidden = hidden; CATransaction.commit() }
     }
     package var symbolView: UIImageView? { get { extras?.symbolView } set { if newValue != nil || extras != nil { more.symbolView = newValue } } }
+    package var symbolLayer: SymbolLayer? { get { extras?.symbolLayer } set { if newValue != nil || extras != nil { more.symbolLayer = newValue } } }
+    package var hasSymbol: Bool { symbolView != nil || symbolLayer != nil }
     var symbolFound: Bool { get { extras?.symbolFound ?? false } set { if newValue || extras != nil { more.symbolFound = newValue } } }
     var symbolKey: String? { get { extras?.symbolKey } set { if newValue != nil || extras != nil { more.symbolKey = newValue } } }
     var symbolRefusal: String? { get { extras?.symbolRefusal } set { if newValue != nil || extras != nil { more.symbolRefusal = newValue } } }
@@ -1025,6 +1028,17 @@ extension UIScrollView {
     package var isScrollingMotion: Bool {
         if isDragging || isDecelerating || isZooming || isZoomBouncing { return true }
         if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating || isZoomAnimating }
+        return false
+    }
+
+    /// Whether UIKit is scrolling it in its UI updates, one every frame: a finger's drag, moving or held still, a
+    /// deceleration, or an animated scroll. UIKit reports the end of each to the delegate. It documents none of
+    /// these updates; LLP 1050.000 §6 holds the measurements. A touch that has not become a drag scrolls nothing,
+    /// and its lift reports nothing. A zoom is no scroll: UIKit animates `setZoomScale(_:animated:)` on the render
+    /// server after the two updates that start it, and a pinch's bounce is unmeasured.
+    package var scrollsInUpdates: Bool {
+        if isDragging || isDecelerating { return true }
+        if #available(iOS 17.4, tvOS 17.4, *) { return isScrollAnimating }
         return false
     }
 }

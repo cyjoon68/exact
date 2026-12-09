@@ -634,6 +634,12 @@ struct Sampled<'e>(&'e Engine);
 
 impl exact_kernel::svg::scene::Present for Sampled<'_> {
     fn value(&self, key: NodeKey, p: Property) -> Option<Value> {
+        if p == Property::Visibility {
+            return self
+                .0
+                .presented_visibility(motion_node(key))
+                .map(Value::scalar);
+        }
         self.0.sampled_value(motion_node(key), p)
     }
     fn path(&self, key: NodeKey) -> Option<exact_motion::PathValue> {
@@ -641,6 +647,15 @@ impl exact_kernel::svg::scene::Present for Sampled<'_> {
     }
     fn filter(&self, key: NodeKey) -> Option<exact_motion::FilterValue> {
         self.0.presented_filter(motion_node(key))
+    }
+    fn transform(&self, key: NodeKey) -> Option<[f32; 6]> {
+        self.0.presented_transform(motion_node(key)).map(|t| {
+            if t.is_singular() {
+                [0.0; 6]
+            } else {
+                t.matrix_f32()
+            }
+        })
     }
 }
 

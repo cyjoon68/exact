@@ -359,7 +359,7 @@ export function inspectorColumn(routes, selected, presented, over, splitDetail) 
 
 const leavingSheets = new Set();
 export function slideAway(el) {
-  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector(knowsPopoverOpen() ? "audio, video, dialog[open], :popover-open" : "audio, video, dialog[open]") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  if (typeof matchMedia !== "function" || typeof HTMLTextAreaElement !== "function" || el.nodeType !== 1 || !["modal", "popover"].includes(el.getAttribute("navigationPresentation")) || el.hasAttribute("data-exact-route-popover") || el.getAttribute("data-exact-split") === "inspector" || el.hasAttribute("data-exiting") || !el.isConnected || el.querySelector(knowsPopoverOpen() ? "audio, video, dialog[open], :popover-open, [popover][data-exact-dismissing]" : "audio, video, dialog[open]") || "createValueRange" in HTMLTextAreaElement.prototype && el.querySelector("textarea[data-decorations]") || getComputedStyle(el).position !== "fixed" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
     return false;
   }
   if (el.parentElement?.hasAttribute("data-exact-list-item")) {
@@ -478,19 +478,27 @@ export function watchSheetDismiss(root, api) {
   };
   const dismiss = ({ nav, routes, at, route, modal }, outside) => {
     if (!outside || route === modal) {
-      if (!outside || !api.closedNone(modal)) api.sheetBack(nav, route);
+      api.sheetBack(nav, route);
       return;
     }
-    if (api.closedNone(modal) || api.closedNone(route)) return;
+    if (api.closedNone(modal)) { modal.dispatchEvent(new Event("cancel")); return; }
+    if (api.closedNone(route)) { route.dispatchEvent(new Event("cancel")); return; }
     const rootBack = api.backControl(nav, modal);
     // The covered modal itself is projection-inert while a pushed child is on top; only an inert ancestor inside it is the author's.
-    if (rootBack && (rootBack.matches(":disabled") || modal.contains(api.inertAncestor(rootBack)?.parentElement ?? null))) return;
+    if (rootBack && (rootBack.matches(":disabled") || modal.contains(api.inertAncestor(rootBack)?.parentElement ?? null))) {
+      modal.dispatchEvent(new Event("cancel"));
+      return;
+    }
     const below = api.beneath(routes[at - 1], modal);
     if (below && api.navigate(...below) !== false) return;
     for (let steps = routes.length; steps > 0; steps--) {
       const cur = api.selectedRoute(nav), curRoutes = api.routesOf(nav);
       if (!cur || api.sheetAt(curRoutes, curRoutes.indexOf(cur)) < 0 || !curRoutes.includes(modal)) break;
-      api.sheetBack(nav, cur);
+      const refused = api.sheetBack(nav, cur);
+      if (refused) {
+        if (cur !== modal) modal.dispatchEvent(new Event("cancel"));
+        break;
+      }
       if (api.selectedRoute(nav) === cur) break;
     }
   };

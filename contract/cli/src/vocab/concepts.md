@@ -1132,8 +1132,10 @@ component App
 - Several picks in one open menu (a filter's tags): `keepsMenuPresented=true` on the menu
   or submenu column, or on one row (`false` on a row closes it again), and no
   `popovertargetaction="hide"` on those rows. A row that hides its menu, follows a link or
-  opens something still closes it. iOS keeps the menu open and redraws its checks after
-  each pick, as the web does; the other hosts close it, and its next open shows the checks.
+  opens something still closes it. iOS, Android and Linux keep the menu open and redraw its
+  checks after each pick, as the web does; on Android and Linux a row whose `commandfor` or
+  `popovertarget` invokes a popover or dialog closes it, and so does a Linux status item's menu.
+  macOS, tvOS and Windows close it, and its next open shows the checks.
   On iOS a row that hides only its submenu closes the whole menu, and so does a change to
   the image of the bar button that opened it; a long-press menu that a keyboard's menu
   key opened closes at every pick.
@@ -1146,10 +1148,9 @@ component App
 - A viewport-fixed popover's literal `top` or `bottom` can use `anchor(top)`, `anchor(bottom)`, or
   `anchor(center)` with `position-area` unset. Open it with `showPopover(id, source=…)`, use
   `position-try-fallbacks="flip-block"` to flip to the opposite edge, and use `margin-top` or
-  `margin-bottom` for a gap. Both web targets place it natively, and painted hosts (Linux,
-  Windows, and author-painted cards on Android) place a non-menu card against a box or inline-run
-  source; Apple builds emit `style-undrawn` (LLP 1159.000) and terminal entries refuse it (LLP
-  1021 D2).
+  `margin-bottom` for a gap. Both web targets place it natively, every graphical native host (iOS,
+  tvOS, macOS, Linux, Windows, and author-painted cards on Android) places a non-menu card against
+  a box or inline-run source, and terminal entries refuse it (LLP 1021 D2).
 
 A test opens one with `tap "sort"`, a long-press one with `tap "row-1" contextmenu`, then
 taps the item. A row whose `popovertarget` names another menu is its submenu.
@@ -1757,12 +1758,14 @@ component App
 ```
 
 - The operating system sets the caption controls' position and the title bar's height.
-- Under the Mac title bar, AppKit excludes a standard native button from the region that
-  moves the window. A painted pressable lies in that region. On macOS 27 a click presses
-  it (in an `app-region="drag"` row, once it says `no-drag`), and a drag from it moves the
-  window and presses nothing, `no-drag` or not. A report on macOS 26.6 has the click lost
-  without the tall row, so use the row for custom pressables, and put what takes its own
-  drag below the title bar. The row's empty ground drags the window.
+- Under the Mac title bar, a standard native button and any visible `app-region="no-drag"`
+  box are excluded from the window-moving region and take their own clicks and drags under
+  either `viewport-fit="cover"` or the overlay's tall row (nested `app-region="drag"` regions
+  stay draggable). A painted box without `app-region="no-drag"` stays in the moving region:
+  on macOS 27 a click or double click presses it while a drag moves the window and presses
+  nothing, and the Mac agent refuses a held contact's `move` from it. Mark custom title-bar
+  controls `app-region="no-drag"` (and use the tall row for a custom title bar). The row's
+  empty ground drags the window.
 - More: docs/contract-grammar.md (lengths).
 
 ## share: the share sheet, with a link, words, a file or a picture of an element

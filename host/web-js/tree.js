@@ -37,7 +37,7 @@ export function h(p, tag, cls, attrs, text, ns) {
   // `bits`, below: the paint facts the compiler wrote, kept as paint.js `facts` reads them rather than read back from
   // the attribute names; a bound fact's `Pf` clears them (LLP 1071.001 A6)
   if (cls !== 0) e.setAttribute('class', 'c' + cls);
-  let bits = 0;
+  let bits = 0, hasF = false;
   if (attrs) {
     for (const k in attrs)
       if (NOT_DOM.test(k)) e['$' + k] = attrs[k];
@@ -46,20 +46,27 @@ export function h(p, tag, cls, attrs, text, ns) {
       else if ((k === 'draggable' || k === 'data-dropaccept' || k === 'data-dropreject' || k === 'data-springload') && PropHooks[k]) PropHooks[k](e, attrs[k]);
       else {
         e.setAttribute(k, assetUrl(tag, k, propURL(k, attrs[k]), e));
-        if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) bits |= Number(attrs[k]);
+        if (k === 'data-exact-f' || k.startsWith('data-exact-f-')) {
+          bits |= Number(attrs[k]);
+          if (k === 'data-exact-f') hasF = true;
+        }
       }
     if (tag === 'a') Links?.made(e, attrs);
     if ('data-scrolldocument' in attrs) Hooks.documentScroll.track(e);
     if (tag === 'img') Hooks.image?.(e);
   }
-  if (Paint) e.$paintFacts = bits;
+  if (Paint) {
+    e.$paintFacts = bits;
+    e.$paintHasF = hasF;
+    if (!attrs || (!('style' in attrs) && !('data-exact-policy' in attrs))) e.$paintClean = true;
+  }
   if (text !== 0) e.textContent = text;
   if (tag === 'iframe') Hooks.frame(e, attrs?.['data-app-src']);
   if (tag === 'button') oneActivation(e);
   p.append(owner ? Hooks.listItem(e, owner) : e);
   // an `audio` is the same media host (LLP 1042 §8)
   if (tag === 'video' || tag === 'audio') Media.media(e, attrs);
-  Paint?.list(e);
+  Paint?.list(p);
   return e;
 }
 /** A block text takes its HTML tag from its initial role and level. Later changes update the ARIA attributes on that element. */
@@ -132,6 +139,8 @@ function adopt(p, tag, cls, attrs, ns) {
   // taking it off every element restyled each one.
   e.$paintWaiting = false;
   e.$paintFacts = null;
+  e.$paintHasF = false;
+  e.$paintClean = false;
   // Inline rows stay, except spinner alignment: its class follows the live parent.
   if (attrs?.['data-exact-progress'] !== undefined) e.style.removeProperty('justify-self');
   // A renderer's view id goes. A link's `data-view` is among its `attrs`, which give it its value below.
@@ -278,7 +287,7 @@ function writeValue(e, v, replace) {
       'compositionstart',
       () => {
         clearTimeout(HeldTask.get(e));
-        if (e.ownerDocument.activeElement === e) Composing.add(e);
+        if (e.ownerDocument.activeElement === (e._exactEditor ?? e)) Composing.add(e);
       },
       true,
     );
@@ -507,8 +516,8 @@ export function controlValue(e, f) {
   P(e, 'value', f);
 }
 /** A reader uses built pieces; new text loads the parser on demand. */
-export function md(e, f, prepared) {
-  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup });
+export function md(e, f, prepared, plain = false) {
+  markdownText(e, f, prepared, { effect, inflight, adopting, renderMarkup }, plain);
 }
 /** Views by id, one id space for the agent and the GPU module (the web
  * host's `exact.views`): an element gets an id when either first asks. */
@@ -1151,7 +1160,8 @@ export const backdropValue = (v, report = true) =>
  * (motion.js); `image(e)` an image built or adopted (image-pass.js, symbols.js); `frame(e, v)` an
  * iframe's app file (iframes.js); `listItem(e, owner)` and `listRoles(e)` a List's row and its role (list-items.js);
  * `said(e, words)` whether an adopted element keeps the `data-exact-said` it was served, where its template's is
- * `words` (button-fill.js);
+ * `words` (button-fill.js); `dismissalLeaves(e)` whether a removed popover stays for the exit it began as it closed
+ * (navigation.js, installed with the popovers' glue by build.mjs);
  * `documentScroll.track(e)` an element that may be the page's scroller and `documentScroll.mark()` the page's marks
  * after a tree update (document-scroll.js), installed by a plan that can have one: without `?.` where an element
  * says `data-scrolldocument`, so a plan the compiler's rule missed fails at that element. */

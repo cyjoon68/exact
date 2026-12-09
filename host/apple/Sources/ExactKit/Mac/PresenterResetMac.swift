@@ -66,6 +66,8 @@ extension Presenter {
             registeredDragTypes = []
             planDragTypes = nil
             loggedDropRuleProps.removeAll()
+            dragIndex.reset()
+            decoratedNodeCount = 0; accentNodeCount = 0; symbolNodeCount = 0
             SpringLoadMac.reset(of: self)
             toolbar.reset() // its header's cover goes with `covers.reset()` below, untold
             navigation.reset()
@@ -74,6 +76,7 @@ extension Presenter {
             statusItems.reset()
             blocks.reset()
             ownerTerms.reset()
+            titleBarRegions.reset()
             shortcuts.reset()
             covers.reset()
             segments.reset()
@@ -107,6 +110,7 @@ extension Presenter {
             toldModal = nil; shownMenus.removeAll(); landing = VoiceOverLanding(); menusHeldFocus.removeAllObjects()
             tabStart = nil; keyViewBefore.removeAllObjects(); keyViewLoopStale = false; keyViewLoopMode = nil
             renewing.removeAll()
+            hasRenewedLists = false
             drags.reset()
             videoVisibility?.reset()
             selection.reset()

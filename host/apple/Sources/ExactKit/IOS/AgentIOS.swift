@@ -137,8 +137,8 @@ extension Agent {
         if presenter.carriedFocus?.tabMove == true { return true }
         #endif
         let navigation = presenter.navigation
-        // UIKit's move of a paired split's search ends by itself, unlike a swipe a finger holds
-        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
+        // UIKit's move of a bar's search ends by itself, unlike a swipe a finger holds
+        return navigation.inTransition || navigation.syncScheduled || navigation.tabSelectionInFlight || navigation.searchTransitioning || (navigation.holdsAgentTargets && !navigation.hasInteractiveTransition) || presenter.modals.inTransition || presenter.menus.inTransition
     }
 
     /// Under platform timing UIKit animates an alert's dismissal, and a
@@ -413,11 +413,11 @@ extension Agent {
         if let vc = ViewPresentation.controller(for: host) { native["controller"] = String(describing: Swift.type(of: vc)) }
         if let key = presenter.navigation.routeKey(containing: host) { native["route"] = key }
         if let sheet = presenter.modals.coordinateView, host.isDescendant(of: sheet) { native["presentation"] = presenter.modals.presentation == "fullscreen" ? "fullscreen" : "sheet" }
-        if let leaf = host.symbolView {
-            let source = host.imageSource ?? "", name = host.props["symbolName"] ?? ""
-            let points = max(0, host.number("font_size", PageFacts.defaultRootFontSize))
-            let size = leaf.image?.size ?? CGSize(width: points, height: points)
-            var symbol: [String: Any] = ["renderer": String(describing: Swift.type(of: leaf)), "source": source, "name": name, "found": host.symbolFound, "intrinsic": [Agent.r2(size.width), Agent.r2(size.height)], "frame": rect(box(leaf))]
+        if host.hasSymbol {
+            let source = host.imageSource ?? "", name = host.props["symbolName"] ?? "", points = max(0, host.number("font_size", PageFacts.defaultRootFontSize))
+            let size = host.symbolView?.image?.size ?? host.image?.size ?? CGSize(width: points, height: points)
+            let renderer = host.symbolView.map { String(describing: Swift.type(of: $0)) } ?? "SymbolLayer", frame = host.symbolView.map { box($0) } ?? box(host.clipBox ?? host, region: host.symbolLayer?.frame ?? host.bounds)
+            var symbol: [String: Any] = ["renderer": renderer, "source": source, "name": name, "found": host.symbolFound, "intrinsic": [Agent.r2(size.width), Agent.r2(size.height)], "frame": rect(frame)]
             if !host.symbolFound { symbol["reason"] = source == "symbol:sf/" || source == "symbol:" ? "empty" : name.isEmpty ? "role" : "os" }
             native["symbol"] = symbol
         }
@@ -441,7 +441,7 @@ extension Agent {
             native["view"] = drawn.name
             native["accessibilityLabel"] = drawn.view.accessibilityLabel
             if let editor = drawn.view as? UITextField { native["firstResponder"] = editor.isFirstResponder }
-        }
+        } else { applyUnavailableGroupedGrip(to: &node, native: &native, for: v) }
         node["native"] = native
         node["observed"] = ["clock": session.now(), "wall": Date().timeIntervalSince1970 * 1000]
         return node

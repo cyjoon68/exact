@@ -97,10 +97,26 @@ export const listening = {
 // dom.js renders pages; a drive also needs listeners and the few element
 // reads rt.js's handlers make. They go on dom.js's prototypes, which every
 // document of the process shares, so only a process that drives installs them.
+const NODE_CONSTANTS = {
+  ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11,
+  DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
+  DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32,
+};
+let DOMNode, DOMElement;
 function installDOM() {
   const probe = createDocument();
   const ElementProto = Object.getPrototypeOf(probe.createElement('div'));
   const NodeProto = Object.getPrototypeOf(ElementProto);
+  DOMNode = Object.assign(NodeProto.constructor, NODE_CONSTANTS);
+  DOMElement = ElementProto.constructor;
+  // Expose `parentNode` as a prototype getter so runtime code reading
+  // `Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode').get` works as in the DOM.
+  const parents = new WeakMap();
+  Object.defineProperty(NodeProto, 'parentNode', {
+    get() { return parents.get(this) ?? null; },
+    set(v) { parents.set(this, v); },
+    configurable: true,
+  });
   Object.assign(NodeProto, listening, {
     contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; },
     getRootNode() { let n = this; while (n.parentNode) n = n.parentNode; return n; },
@@ -218,12 +234,13 @@ async function runtime(dir) {
   stageHostHelpers(dir);
   writeFileSync(resolve(dir, 'navigation.js'), await bundleHostModule(root, 'navigation.js', { grants: true }));
   writeFileSync(resolve(dir, 'grant-admission.js'), await bundleHostModule(root, 'grant-admission.js'));
-  // `sin`, `cos`, `cbrt` and `atan2` answer the runner's bits (`trig` below), not `Math`'s.
+  // `sin`, `cos`, `cbrt`, `atan2` and `exp` answer the runner's bits (`trig` below), not `Math`'s.
   const roster = resolve(dir, 'roster.js');
   let text = readFileSync(roster, 'utf8');
   for (const [from, to] of [
     ['export const x_sin = Math.sin, x_cos = Math.cos;', 'export const x_sin = x => globalThis.__trig.sin(x), x_cos = x => globalThis.__trig.cos(x);'],
     ['export const x_cbrt = Math.cbrt, x_atan2 = Math.atan2;', 'export const x_cbrt = x => globalThis.__trig.cbrt(x), x_atan2 = (y, x) => globalThis.__trig.atan2(y, x);'],
+    ['export const x_sqrt = Math.sqrt, x_exp = Math.exp;', 'export const x_sqrt = Math.sqrt, x_exp = x => globalThis.__trig.exp(x);'],
   ]) {
     if (!text.includes(from)) throw new Error(`roster.js no longer has \`${from}\``);
     text = text.replace(from, to);
@@ -293,9 +310,8 @@ async function drive(script, c, hostSources, css = '') {
     addEventListener() {}, removeEventListener() {}, navigator: {},
     // Default viewport and CSS globals matching render.mjs / runner/src/viewport.rs.
     innerWidth: 390, innerHeight: 844, devicePixelRatio: 1, CSS: createCSS(),
-    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9, DOCUMENT_FRAGMENT_NODE: 11,
-      DOCUMENT_POSITION_DISCONNECTED: 1, DOCUMENT_POSITION_PRECEDING: 2, DOCUMENT_POSITION_FOLLOWING: 4,
-      DOCUMENT_POSITION_CONTAINS: 8, DOCUMENT_POSITION_CONTAINED_BY: 16, DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC: 32 },
+    Node: DOMNode,
+    Element: DOMElement,
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     getComputedStyle: el => {
       const display = el?.style?.getPropertyValue('display') || (el?.classList?.some(k => hiddenClasses.has(k)) ? 'none' : '');
@@ -311,7 +327,7 @@ async function drive(script, c, hostSources, css = '') {
       ['HTMLButtonElement', 'button'], ['HTMLIFrameElement', 'iframe']].map(([name, tag]) => [name, { [Symbol.hasInstance]: el => el?.localName === tag }])),
   });
   ctx.globalThis = ctx; ctx.self = ctx; ctx.window = ctx;
-  // The JS target's `sin`, `cos`, `cbrt` and `atan2` are the engine's `Math`
+  // The JS target's `sin`, `cos`, `cbrt`, `atan2` and `exp` are the engine's `Math`
   // functions, held to the runner's libm by value, not by bits (LLP 1003 §7).
   // Here they answer the runner's bits for each input the harness computed
   // (`c.trig`, by `<fn>:<bits>` or `atan2:<ybits>:<xbits>`); an input it has
@@ -328,6 +344,7 @@ async function drive(script, c, hostSources, css = '') {
     cos: x => answer('cos', x),
     cbrt: x => answer('cbrt', x),
     atan2: (y, x) => answer('atan2', y, x),
+    exp: x => answer('exp', x),
   };
   script.runInContext(ctx);
   const { app, names, types, data, journal, clock, advance, advanceBeforeInput, Hosts, Mutations, Sounds, Resources, sourceChanged, commit } = ctx.__drive;

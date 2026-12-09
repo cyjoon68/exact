@@ -337,6 +337,9 @@ pub struct Presenter<D: DataSource> {
     window_focuser: Option<Box<dyn Fn()>>,
     window_hider: Option<Box<dyn Fn()>>,
     window_fullscreen: Option<commands::WindowFullscreen>,
+    window_bounds: Option<commands::WindowBoundsSetter>,
+    window_aspect_ratio: Option<commands::WindowAspectRatioSetter>,
+    headless_aspect_ratio: Option<f64>,
     /// The desktop portal's answers to document pickers (`portal.rs`).
     pub(crate) portal: crate::portal::Inbox,
     /// The modifier keys held, each side a bit (Shift, Control, Alt, Meta,
@@ -390,6 +393,7 @@ pub struct Presenter<D: DataSource> {
     boxes_page: (f32, f32),
     /// Bumped whenever `boxes` is replaced.
     boxes_serial: u64,
+    access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
     pub(crate) dirty: bool,
@@ -679,7 +683,6 @@ impl<D: DataSource> Presenter<D> {
             host.log(note.to_string());
         }
         let mut brush = Painter::new(text.clone(), scale, backend);
-        brush.set_box_transform(host.box_transform_enabled());
         brush.canvases.drawings = host.canvas_snapshots().clone();
         let mut p = Presenter {
             last_wheel: None,
@@ -737,6 +740,9 @@ impl<D: DataSource> Presenter<D> {
             window_focuser: None,
             window_hider: None,
             window_fullscreen: None,
+            window_bounds: None,
+            window_aspect_ratio: None,
+            headless_aspect_ratio: None,
             portal: Default::default(),
             held: 0,
             shortcut_keys: Default::default(),
@@ -765,6 +771,7 @@ impl<D: DataSource> Presenter<D> {
             boxes: Vec::new(),
             boxes_page: (0., 0.),
             boxes_serial: 0,
+            access_boxes_serial: 0,
             ranges: Default::default(),
             dirty: true,
             picture_dirty: false,
@@ -924,6 +931,11 @@ impl<D: DataSource> Presenter<D> {
     /// Paint again at the next frame (a host whose surface came back).
     pub fn repaint(&mut self) {
         self.dirty = true;
+    }
+
+    /// Paint again at the next frame without invalidating painted box geometry.
+    pub fn repaint_picture(&mut self) {
+        self.picture_dirty = true;
     }
 
     /// Whether the picture is stale.
@@ -1263,12 +1275,39 @@ impl<D: DataSource> Presenter<D> {
         &self.boxes
     }
 
+    /// Resolve enclosing reader-played `LOWER_TRANSFORM` layers onto `b`.
+    pub(crate) fn resolved_box(&self, b: &PaintedBox) -> PaintedBox {
+        if b.has_played_hit() {
+            let at_s = self.svg_hit_time_s();
+            b.resolve_played_box(|id| self.host.hit_presented(id, at_s))
+        } else {
+            b.clone()
+        }
+    }
+
+    /// Every painted box with any reader-played `LOWER_TRANSFORM` resolved at
+    /// the current observation time.
+    pub(crate) fn resolved_boxes(&self) -> Vec<PaintedBox> {
+        let mut hit_at_s = None;
+        self.boxes
+            .iter()
+            .map(|b| {
+                if b.has_played_hit() {
+                    let at_s = *hit_at_s.get_or_insert_with(|| self.svg_hit_time_s());
+                    b.resolve_played_box(|id| self.host.hit_presented(id, at_s))
+                } else {
+                    b.clone()
+                }
+            })
+            .collect()
+    }
+
     fn box_of(&mut self, id: ViewId) -> Option<PaintedBox> {
         self.boxes();
         self.boxes
             .iter()
             .find(|b| b.id == id && self.display.allows(self.host.kernel(), id))
-            .cloned()
+            .map(|b| self.resolved_box(b))
             .or_else(|| {
                 self.inline_box(id)
                     .or_else(|| self.svg_box(id))

@@ -99,6 +99,11 @@ pub mod event {
     pub const DISMISSED: i32 = 8;
     /// The shell could not make the window.
     pub const REFUSED: i32 = 9;
+    /// A press on the backdrop outside an alert's window, which the shell
+    /// sends whatever flags it was told: a close request while the
+    /// dialog's `closedby` is `any`, which its `cancel` may refuse, so the
+    /// shell leaves its window open.
+    pub const OUTSIDE: i32 = 10;
     /// Enter, on a hardware keyboard.
     pub const ENTER: i32 = 16;
     /// Tab, and Shift+Tab.
@@ -322,6 +327,17 @@ impl<D: DataSource> Presenter<D> {
     #[cfg(test)]
     pub(crate) fn top_open(&self) -> bool {
         self.top.open.is_some() || !self.alerts.is_empty()
+    }
+
+    /// Whether `id` (a `popover` or `dialog` view) is open as a shell surface or painted alert.
+    pub(crate) fn is_top_layer_open(&self, id: ViewId) -> bool {
+        if self.top.open.as_ref().is_some_and(|o| o.node == id) {
+            return true;
+        }
+        let Some(key) = self.host.kernel().node(id).map(|n| n.key) else {
+            return false;
+        };
+        self.alerts.iter().any(|a| a.key == key)
     }
 
     pub(super) fn surface_mark(&self) -> (Option<u32>, Option<u32>) {
@@ -721,18 +737,26 @@ impl<D: DataSource> Presenter<D> {
 
     /// HTML's cancel is sent only for a person's close request, before close.
     pub(super) fn dialog_close_prevented(&mut self, id: ViewId, now: f64) -> bool {
+        let at = self.drain_due_for_cancel(now);
+        if self.host.kernel().node(id).is_none() || self.host.runner().is_poisoned() {
+            return false;
+        }
+        let sync = self.host.acts.sync_dispatch > 0;
         let from = self.commands.len();
-        let error = self.host.dispatch_at(id, Event::Cancel, now);
+        let error = self.host.dispatch_at(id, Event::Cancel, at);
+        let arrival = self.host.runner().take_arrival_prevented();
         if let Some(error) = error.or(self.after_commit()) {
             self.host.log(error);
         }
         self.commands.retain(|c| c.name != "stopPropagation");
-        self.prevented_since(from)
+        let prevented = self.prevented_since(from);
+        if sync {
+            prevented
+        } else {
+            arrival.unwrap_or(false)
+        }
     }
 
-    /// A person chose row `index`: the surface closes, then the row's
-    /// `press` runs (an alert's cancel has none), then the menu it opens,
-    /// where it opens one, takes the first one's place.
     /// A point of the open surface's own space in the page's, where its
     /// row's `MouseEvent` has `clientX`/`clientY` (LLP 1021 D2).
     /// Its frame is in the window's pixels, the rest in points.
@@ -761,11 +785,14 @@ impl<D: DataSource> Presenter<D> {
         let Some(row) = open.plan.rows().nth(index).filter(|r| r.enabled).cloned() else {
             return;
         };
-        let (invoker, point, menu) = (open.invoker, open.point, open.key);
+        let (invoker, point, menu, serial) = (open.invoker, open.point, open.key, open.serial);
         let status = self.top.status.clone().filter(|_| open.detached);
         self.top.exited |= status.is_some() && row.node == EXIT;
         let key = self.host.kernel().node(row.node).map(|node| node.key);
-        self.close_surface(now_ms);
+        let keeps = !row.cancel && self.keeps_open(row.node);
+        if !keeps {
+            self.close_surface(now_ms);
+        }
         if self
             .host
             .runner()
@@ -781,7 +808,24 @@ impl<D: DataSource> Presenter<D> {
         }
         // What the surviving row opens once its `press` has run, as HTML
         // resolves a button's invocation after its listeners: a submenu, or
-        // a dialog by `show-modal`, in the menu's place.
+        // a dialog by `show-modal`, in the menu's place. A kept row whose
+        // `press` gave it an invocation closes the menu then, if the commit
+        // has not closed it already.
+        let kernel = self.host.kernel();
+        if keeps {
+            let row = key.and_then(|key| kernel.node_by_key(key));
+            if row.is_none_or(|row| exact_kernel::Invocation::of(kernel, &row).is_none()) {
+                return;
+            }
+            if self
+                .top
+                .open
+                .as_ref()
+                .is_some_and(|open| open.serial == serial)
+            {
+                self.close_shape_surface(now_ms, true);
+            }
+        }
         let kernel = self.host.kernel();
         let opens = (key.and_then(|key| kernel.node_by_key(key)))
             .filter(|row| row.props.bool(PropId::Disabled) != Some(true))
@@ -1396,3 +1440,7 @@ mod invocation_tests;
 #[cfg(test)]
 #[path = "top_section_tests.rs"]
 mod section_tests;
+
+#[cfg(test)]
+#[path = "top_keep_tests.rs"]
+mod keep_tests;

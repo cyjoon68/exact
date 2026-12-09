@@ -331,7 +331,7 @@ impl Lowerer<'_> {
         };
         let expanded = &*expanded;
         decorations::check_field(tag, expanded)?;
-        atoms::check_field(tag, expanded)?;
+        atoms::check_field(tag, expanded, self.profile)?;
         values::check_paragraph_dirs(tag, expanded)?;
         menus::check_menu_remove(expanded, parent_tag.is_none())?;
         menus::check_menu_keys(expanded, parent_tag.is_none())?;
@@ -363,20 +363,22 @@ impl Lowerer<'_> {
         svg::check_svg_content(tag, in_svg, parent_tag, *span)?;
         // Keep a rejected transform out of the remaining attribute checks,
         // including containing-block validation, while preserving its refusal.
-        let (boxed, class_len) = match crate::box_transform::lower(tag, in_svg, expanded) {
-            Ok(rows) => (rows, class_len),
-            Err(error) => {
-                self.errors.push(native::name_the_fix(n, error));
-                let refused = |a: &Attr| a.name == "transform" && !native::leftover(tag, a);
-                let removed = expanded
-                    .iter()
-                    .take(class_len)
-                    .filter(|a| refused(a))
-                    .count();
-                let kept = expanded.iter().filter(|a| !refused(a)).cloned().collect();
-                (Some(kept), class_len - removed)
-            }
-        };
+        let transform_kfs = crate::box_transform::keyframe_names_from_map(&self.keyframes);
+        let (boxed, class_len) =
+            match crate::box_transform::lower(tag, in_svg, expanded, &transform_kfs) {
+                Ok(rows) => (rows, class_len),
+                Err(error) => {
+                    self.errors.push(native::name_the_fix(n, error));
+                    let refused = |a: &Attr| a.name == "transform" && !native::leftover(tag, a);
+                    let removed = expanded
+                        .iter()
+                        .take(class_len)
+                        .filter(|a| refused(a))
+                        .count();
+                    let kept = expanded.iter().filter(|a| !refused(a)).cloned().collect();
+                    (Some(kept), class_len - removed)
+                }
+            };
         let expanded = boxed.as_deref().unwrap_or(expanded);
         self.check_svg(tag, parent_tag, expanded, scope)?;
         shorthands::check_text_box(tag, parent_tag, expanded)?;
