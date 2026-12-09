@@ -23,7 +23,12 @@ final class TitleGlassPillIOSTests: XCTestCase {
     }
 
     func testAPillTitleIsTheBarsTitleView() throws {
-        let session = try boot(), p = session.presenter
+        // UIKit delivers a control's target-action only in an app with a window
+        // scene, so this test runs hosted.
+        guard let scene = hostedWindowScene() else {
+            throw missing("scene", "the pill's title view needs a hosted window scene for UIKit to deliver its tap")
+        }
+        let session = try boot(scene: scene), p = session.presenter
         let nav = try XCTUnwrap(p.navigationHost.primaryNavigation)
         let route = try XCTUnwrap(nav.topViewController as? RouteController)
         let shape = try XCTUnwrap(HeaderShape.bar(of: route.node))
@@ -113,7 +118,11 @@ final class TitleGlassPillIOSTests: XCTestCase {
         row.applyStyle(["display": "flex", "flex_direction": "row"])
         heading.props = ["text": "Studio", "accessibilityRole": "heading"]
         mark.props = ["imageSource": "symbol:wordmark", "symbolName": "wordmark", "faceBoxSize": "40x20"]
-        header.addSubview(row); row.addSubview(mark); row.addSubview(heading)
+        // A glass row holds its children in its material's content view, as the
+        // presenter puts them there.
+        header.addSubview(row)
+        row.container.addSubview(mark)
+        row.container.addSubview(heading)
         let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
         XCTAssertNotNil(group.pill)
         XCTAssertEqual(try XCTUnwrap(group.avatar, "the sized symbol at the pill's head").size,
@@ -121,12 +130,11 @@ final class TitleGlassPillIOSTests: XCTestCase {
     }
 
     /// The fixture booted in a window of a phone's size, its first route shown.
-    private func boot() throws -> ExactSession {
+    private func boot(scene: UIWindowScene) throws -> ExactSession {
         let session = ExactApp.shared.makeSession(label: "title-glass-pill-\(UUID().uuidString)")
         self.session = session
         let view = ExactView(session: session), host = UIViewController()
-        let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
-        let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         window.rootViewController = host
         window.makeKeyAndVisible()
