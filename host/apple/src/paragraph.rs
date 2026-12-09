@@ -847,15 +847,10 @@ impl<D: DataSource> Host<D> {
                     self.queue_layout_subtree(*child);
                     // An image's `faceBoxSize` is read from its ancestors (only
                     // a header's image carries one), so one that arrives under a
-                    // new parent re-reads it even when its own row did not change.
-                    let arrived = self.runner.kernel().node(*child);
-                    if arrived
-                        .as_ref()
-                        .is_some_and(|n| n.node_type == NodeType::Image)
-                    {
-                        let stamp = arrived.and_then(|n| n.paragraph_stamp());
-                        self.update_node(*child, stamp, batch);
-                    }
+                    // new parent re-reads it even when its own row did not
+                    // change. A box that carries one may be anywhere in the
+                    // arriving subtree, not the child itself.
+                    self.refresh_arrived_face_boxes(*child, batch);
                 }
             }
         }
@@ -884,6 +879,28 @@ impl<D: DataSource> Host<D> {
         if *children != *m.children {
             batch.children(id, &children);
             m.children = children.into_boxed_slice();
+        }
+    }
+
+    /// Re-reads the `faceBoxSize` of every image in a subtree that arrived
+    /// under a new parent. The size is read from the image's ancestors (only
+    /// a header's image carries one), so a box moved into or out of a header
+    /// changes it even when the image's own row did not.
+    fn refresh_arrived_face_boxes(&mut self, id: ViewId, batch: &mut Batch) {
+        let mut images = Vec::new();
+        let mut pending = vec![id];
+        while let Some(next) = pending.pop() {
+            let Some(node) = self.runner.kernel().node(next) else {
+                continue;
+            };
+            if node.node_type == NodeType::Image {
+                images.push((next, node.paragraph_stamp()));
+            } else {
+                pending.extend(node.children());
+            }
+        }
+        for (id, stamp) in images {
+            self.update_node(id, stamp, batch);
         }
     }
 

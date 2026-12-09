@@ -151,7 +151,9 @@ struct HeaderTitle: Equatable {
         }
         // The pill's mark: a fixed-size image before the heading, drawn at the
         // size the author gave it instead of as a glyph of the title's line.
-        let headingRow = heading.superview as? NodeView
+        // A glass row holds its children in its material's content view, so
+        // the row is the heading's nearest node above it, not its superview.
+        let headingRow = heading.nodeSuperview
         var mark: NodeView?
         if pill != nil, let row = headingRow {
             for child in shown(row) {
@@ -303,7 +305,7 @@ struct HeaderTitle: Equatable {
         self.spoken = spoken.isEmpty ? subtitle : spoken
         self.rtl = rtl
         self.tap = tap?.id
-        accessibilityDisabled = tap?.ariaUnavailable == true
+        accessibilityDisabled = tap.map { $0.ariaUnavailable || $0.disabled || $0.inert } ?? false
         self.groupOpacityNodes = groupOpacityNodes
         self.avatarOpacityNodes = avatarOpacityNodes
         self.headingOpacityNodes = headingOpacityNodes
@@ -517,11 +519,15 @@ final class HeaderTitleView: UIControl {
     }
     /// The capsule's material: iOS 26's glass at the author's tint and
     /// interactivity, the platform's thin blur before it, as a page's own box.
-    private static func pillEffect(_ pill: HeaderTitle.Pill) -> UIVisualEffect {
+    static func pillEffect(_ pill: HeaderTitle.Pill) -> UIVisualEffect {
         if #available(iOS 26.0, tvOS 26.0, *) {
             let glass = UIGlassEffect(style: pill.material == "glass-clear" ? .clear : .regular)
             glass.isInteractive = pill.interactive
-            glass.tintColor = pill.tint.map { TextEngine.color($0) }
+            // `Pill.tint` is resolved RGBA channels (0...1), not the 0...255
+            // channels `TextEngine.color` takes.
+            glass.tintColor = pill.tint.flatMap { t in
+                t.count == 4 ? UIColor(red: CGFloat(t[0]), green: CGFloat(t[1]), blue: CGFloat(t[2]), alpha: CGFloat(t[3])) : nil
+            }
             return glass
         }
         #if os(tvOS)
@@ -692,7 +698,7 @@ final class HeaderTitleView: UIControl {
         subtitle.isHidden = group.subtitle.isEmpty
         texts.isHidden = text.isEmpty && group.titleGlyphs.isEmpty && group.subtitle.isEmpty
         texts.alignment = group.avatar == nil ? .center : .leading
-        isEnabled = group.tap != nil
+        isEnabled = group.tap != nil && !group.accessibilityDisabled
         accessibilityLabel = group.titleLabel ?? text
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
         accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
@@ -712,6 +718,15 @@ final class HeaderTitleView: UIControl {
             stack.spacing = pill.gap
         } else {
             stack.spacing = 8
+        }
+        // Inside the capsule's own content view when there is one, UIKit
+        // adapts the mark's and the heading's foreground to the glass; the
+        // stack's constraints stay against the title's content, which holds
+        // the capsule too.
+        if group.pill != nil, stack.superview !== capsule.contentView {
+            capsule.contentView.addSubview(stack)
+        } else if group.pill == nil, stack.superview !== content {
+            content.addSubview(stack)
         }
         pinStack(group.pill)
         refreshPresentedOpacity()

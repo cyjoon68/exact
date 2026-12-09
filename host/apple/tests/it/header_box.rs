@@ -128,6 +128,50 @@ fn a_dots_authored_size_and_a_rows_gap_are_sent() {
     assert!(bare.get("width").is_none(), "an unwritten size ({bare})");
 }
 
+/// An image's `faceBoxSize` reads its ancestors, so an image inside a box
+/// moved into or out of a `<header>` re-reads it, not only an image that is
+/// the moved box itself (LLP 1075.003 §9.10).
+#[test]
+fn an_image_inside_a_moved_row_re_reads_its_face_size() {
+    let src = "component App\n  state inside = false\n  action move\n    inside = not inside\n  view\n    column\n      header\n        box id=\"in-header\" testId=\"inside\"\n      box id=\"outside\" testId=\"outside\"\n      button press=move testId=\"go\"\n        text \"Move\"\n      row portal=(inside ? \"in-header\" : \"outside\") testId=\"carrier\"\n        image \"symbol:star\" width=20 height=20 testId=\"icon\"\n";
+    let plan = contract::bake(contract::compile(src).unwrap(), NoData).unwrap();
+    let (mut host, first) = Host::boot(
+        &plan.encode(),
+        NoData,
+        Box::new(MonospaceMeasurer::default()),
+        402.0,
+        874.0,
+    )
+    .unwrap();
+    let id = |host: &Host<NoData>, t: &str| {
+        let k = host.runner().kernel();
+        k.node_by_key(k.find_by_test_id(t)[0]).unwrap().id
+    };
+    let icon = id(&host, "icon");
+    let initial = props_of(&first, icon).expect("the icon is created with props");
+    assert!(
+        initial.get("faceBoxSize").is_none(),
+        "an image outside a header carries no size: {first}"
+    );
+    let go = id(&host, "go");
+    let into = host.dispatch_at(go, Event::Press, 0.0);
+    let sized = props_of(&into, icon).expect("the icon re-reads its face size");
+    assert_eq!(
+        sized["faceBoxSize"], "20x20",
+        "moved into the header: {into}"
+    );
+    let out = host.dispatch_at(go, Event::Press, 0.0);
+    let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+    let cleared = v["ops"].as_array().unwrap().iter().any(|op| {
+        op["op"] == "props"
+            && op["id"] == icon
+            && op["clear"]
+                .as_array()
+                .is_some_and(|c| c.iter().any(|k| k == "faceBoxSize"))
+    });
+    assert!(cleared, "moved out of the header: {out}");
+}
+
 /// LLP 1123 D5/D9: a face's size that reads a custom property declared on its
 /// ancestor is resolved in the box's own environment (`env_of`), not the
 /// document's default environment.

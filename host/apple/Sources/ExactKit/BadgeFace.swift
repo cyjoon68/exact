@@ -128,7 +128,8 @@ package struct BadgeFace: Equatable {
     /// the compiler refuses one beside the heading (`lower-header-unplaced`).
     /// `barOwner`: as `init(box:)`.
     package init?(image node: NodeView, barOwner: NodeView? = nil) {
-        guard node.kind == "image", let symbol = node.faceSymbol else { return nil }
+        // A mark its author hides draws nothing.
+        guard node.kind == "image", !node.cssVisibilityHidden, let symbol = node.faceSymbol else { return nil }
         // A header's image crosses its authored points as `faceBoxSize`; a
         // page's image (in a test's hand-built tree) wears them as its style.
         let given = node.props["faceBoxSize"].flatMap { size -> CGSize? in
@@ -192,7 +193,7 @@ package struct BadgeFace: Equatable {
             let ink = TextEngine.color(colours[1])
             let points = min(rect.width, rect.height) * 0.42
             // A palette colours a symbol; a path's template image is drawn through in the ink.
-            if let symbol = self.symbol, let glyph = FaceSymbol.image(symbol, points: max(self.size.width, self.size.height) * glyphScale).flatMap({
+            if let symbol = self.symbol, let glyph = FaceSymbol.image(symbol, points: min(self.size.width, self.size.height) * glyphScale).flatMap({
                 FaceSymbol.isOriginal(symbol) ? $0 : FaceSymbol.isCustom(symbol) ? FaceSymbol.tinted($0, ink) : $0.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [ink]))
             }) {
                 glyph.draw(in: CGRect(x: (rect.width - glyph.size.width) / 2, y: (rect.height - glyph.size.height) / 2, width: glyph.size.width, height: glyph.size.height))
@@ -247,7 +248,9 @@ package struct BadgeFace: Equatable {
                 return
             }
             let ink = colour(1)
-            let points = max(size.width, size.height) * glyphScale
+            // The smaller side: a symbol must fit the box it fills, so a
+            // 40x20 mark draws its glyph at 20, not 40 cropped.
+            let points = min(size.width, size.height) * glyphScale
             if let symbol, let source = FaceSymbol.image(symbol, points: points, configuration: UIImage.SymbolConfiguration(pointSize: points)) {
                 let glyph = FaceSymbol.isOriginal(symbol) ? source : source.withTintColor(ink, renderingMode: .alwaysOriginal)
                 glyph.draw(at: CGPoint(x: (rect.width - glyph.size.width) / 2, y: (rect.height - glyph.size.height) / 2))

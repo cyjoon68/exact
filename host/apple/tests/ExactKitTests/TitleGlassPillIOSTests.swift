@@ -129,6 +129,94 @@ final class TitleGlassPillIOSTests: XCTestCase {
                        CGSize(width: 40, height: 20))
     }
 
+    /// An authored `glass-tint` reaches the capsule in 0...1 channels, the
+    /// scale `getRed` and `UIColor` share, not scaled as 0...255 twice.
+    func testAnAuthoredGlassTintArrivesUndivided() throws {
+        let session = ExactApp.shared.makeSession(label: "title-tint-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let row = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        row.props = ["backgroundMaterial": "glass"]
+        row.applyStyle(["display": "flex", "flex_direction": "row", "glass_tint": [51, 102, 153, 128]])
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        header.addSubview(row); row.container.addSubview(heading)
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        let pill = try XCTUnwrap(group.pill)
+        let tint = try XCTUnwrap(pill.tint, "the authored tint crosses as RGBA channels")
+        for (at, channel) in [51.0, 102, 153, 128].enumerated() {
+            XCTAssertEqual(tint[at], channel / 255, accuracy: 0.005, "channel \(at)")
+        }
+        guard #available(iOS 26.0, *) else { return }
+        let glass = try XCTUnwrap(HeaderTitleView.pillEffect(pill) as? UIGlassEffect)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        XCTAssertTrue(try XCTUnwrap(glass.tintColor).getRed(&r, green: &g, blue: &b, alpha: &a))
+        XCTAssertEqual(r, 51.0 / 255, accuracy: 0.005, "red")
+        XCTAssertEqual(g, 102.0 / 255, accuracy: 0.005, "green")
+        XCTAssertEqual(b, 153.0 / 255, accuracy: 0.005, "blue")
+        XCTAssertEqual(a, 128.0 / 255, accuracy: 0.005, "the authored alpha, un-divided")
+    }
+
+    /// A glass row holds its children in its material's content view, so the
+    /// heading's nearest node above it is the row: its leading mark and its
+    /// trailing inline symbol are both the title's.
+    func testAGlassRowKeepsItsMarkAndTrailingGlyph() throws {
+        let session = ExactApp.shared.makeSession(label: "glass-row-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let row = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        let mark = NodeView(id: 4, kind: "image", presenter: p)
+        let chevron = NodeView(id: 5, kind: "image", presenter: p)
+        row.props = ["backgroundMaterial": "glass"]
+        row.applyStyle(["display": "flex", "flex_direction": "row"])
+        row.updateMaterial()
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        mark.props = ["imageSource": "symbol:wordmark", "symbolName": "wordmark", "faceBoxSize": "32x32"]
+        chevron.props = ["imageSource": "symbol:chevron.down", "symbolName": "chevron.down", "faceBoxSize": "16x16"]
+        header.addSubview(row)
+        row.container.addSubview(mark)
+        row.container.addSubview(heading)
+        row.container.addSubview(chevron)
+        XCTAssertNotEqual(row.container, row, "the children live in the material's content view")
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertNotNil(group.pill)
+        XCTAssertEqual(try XCTUnwrap(group.avatar, "the leading mark").size, CGSize(width: 32, height: 32))
+        XCTAssertEqual(group.titleGlyphs.map(\.name), ["chevron.down"], "the trailing symbol")
+        XCTAssertEqual(group.titleGlyphs.first?.before, false)
+        XCTAssertTrue(group.placed.contains { $0 === mark }, "the bar stands for the mark")
+    }
+
+    /// A pill whose press is disabled or inert is not an enabled control.
+    func testADisabledOrInertPillIsNotEnabled() throws {
+        let session = ExactApp.shared.makeSession(label: "title-disabled-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let tap = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        header.addSubview(tap); tap.addSubview(heading)
+        func group() throws -> HeaderTitle {
+            try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: tap, apart: []))
+        }
+        let enabled = try group()
+        XCTAssertFalse(enabled.accessibilityDisabled)
+        tap.props["disabled"] = "true"
+        let disabled = try group()
+        XCTAssertTrue(disabled.accessibilityDisabled)
+        XCTAssertNotEqual(enabled.source, disabled.source, "the bar projects it again")
+        tap.props["disabled"] = "false"
+        tap.props["inert"] = "true"
+        XCTAssertTrue(try group().accessibilityDisabled, "inert is no more enabled")
+        let view = HeaderTitleView(host: p.navigationHost)
+        view.update(disabled, title: "Studio")
+        XCTAssertFalse(view.isEnabled, "it neither highlights nor reads as enabled")
+        XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled))
+    }
+
     /// The fixture booted in a window of a phone's size, its first route shown.
     private func boot(scene: UIWindowScene) throws -> ExactSession {
         let session = ExactApp.shared.makeSession(label: "title-glass-pill-\(UUID().uuidString)")
