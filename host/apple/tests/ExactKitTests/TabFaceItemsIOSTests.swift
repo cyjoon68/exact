@@ -141,6 +141,26 @@ final class TabFaceItemsIOSTests: XCTestCase {
         }
     }
 
+    /// A base raster that does not load leaves no selected picture either: the item has
+    /// nothing to cross-fade from, so it falls back to its name rather than drawing the
+    /// selected half alone.
+    func testASelectedRasterWithoutItsBaseDoesNotBecomeTheSelectedPicture() throws {
+        let session = try fixture(plan: "EXACT_TAB_SELECTED_IMAGES_PLAN", rasters: [
+            ("assets/tab-outline-selected.png", .blue),
+            ("assets/tab-tinted-selected.png", .yellow),
+        ])
+        let items = try items(session)
+        XCTAssertNil(items[0].image)
+        XCTAssertNil(items[0].selectedImage, "no base picture, so no selected one")
+        XCTAssertEqual(items[0].title, "Outline", "the name stands in for the pair that did not load")
+        guard #available(iOS 18.0, *) else { return }
+        let tabs = try XCTUnwrap(session.presenter.navigationHost.tabController?.tabs)
+        XCTAssertNil(tabs[0].image)
+        if #available(iOS 26.1, *) {
+            XCTAssertNil(tabs[0].selectedImage)
+        }
+    }
+
     /// iOS 18's `UITab` path (a phone with a search tab): the built tabs carry the same
     /// titles, names and raster the items do.
     func testBuiltTabsCarryTheFaceAndItsName() throws {
