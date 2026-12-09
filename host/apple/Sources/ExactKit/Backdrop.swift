@@ -286,9 +286,10 @@ extension NodeView {
     }
 
     /// Whether its glass reacts to a touch (`UIGlassEffect.isInteractive`):
-    /// its `glassInteractive`, else whether it can be pressed now.
+    /// its `glassInteractive`, else whether it can be pressed now. `aria-disabled`
+    /// leaves the press to run, so only `disabled` and `inert` stop the glass.
     package var glassInteracts: Bool {
-        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled)
+        props["glassInteractive"].map { $0 == "true" } ?? (handlers.contains("press") && !disabled && !inert)
     }
 
     /// The effect for material `kind` (LLP 1053.000 D4): a glass effect on

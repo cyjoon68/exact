@@ -187,6 +187,15 @@ final class TitleGlassPillIOSTests: XCTestCase {
         XCTAssertEqual(group.titleGlyphs.map(\.name), ["chevron.down"], "the trailing symbol")
         XCTAssertEqual(group.titleGlyphs.first?.before, false)
         XCTAssertTrue(group.placed.contains { $0 === mark }, "the bar stands for the mark")
+        // A hidden symbol beside the heading draws nothing there, but the bar
+        // still stands for it.
+        let hidden = NodeView(id: 6, kind: "image", presenter: p)
+        hidden.props = ["imageSource": "symbol:eye.slash", "symbolName": "eye.slash", "faceBoxSize": "16x16"]
+        hidden.applyStyle(["visibility": "hidden"])
+        row.container.addSubview(hidden)
+        let withHidden = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: nil, apart: []))
+        XCTAssertEqual(withHidden.titleGlyphs.map(\.name), ["chevron.down"], "the hidden symbol draws nothing")
+        XCTAssertTrue(withHidden.placed.contains { $0 === hidden }, "but the bar still stands for it")
     }
 
     /// A pill whose press is disabled or inert is not an enabled control.
@@ -203,18 +212,60 @@ final class TitleGlassPillIOSTests: XCTestCase {
             try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: tap, apart: []))
         }
         let enabled = try group()
-        XCTAssertFalse(enabled.accessibilityDisabled)
+        XCTAssertFalse(enabled.ariaUnavailable)
+        XCTAssertFalse(enabled.disabled)
+        XCTAssertFalse(enabled.inert)
         tap.props["disabled"] = "true"
         let disabled = try group()
-        XCTAssertTrue(disabled.accessibilityDisabled)
+        XCTAssertTrue(disabled.disabled)
+        XCTAssertFalse(disabled.ariaUnavailable, "HTML disabled is not ARIA's unavailable")
         XCTAssertNotEqual(enabled.source, disabled.source, "the bar projects it again")
         tap.props["disabled"] = "false"
         tap.props["inert"] = "true"
-        XCTAssertTrue(try group().accessibilityDisabled, "inert is no more enabled")
+        let inert = try group()
+        XCTAssertTrue(inert.inert, "inert is no more enabled")
         let view = HeaderTitleView(host: p.navigationHost)
         view.update(disabled, title: "Studio")
         XCTAssertFalse(view.isEnabled, "it neither highlights nor reads as enabled")
         XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled))
+        view.update(inert, title: "Studio")
+        XCTAssertFalse(view.isEnabled)
+        XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled))
+        // The glass reacts to a touch only while the press runs: a disabled
+        // or inert pill's capsule is still.
+        tap.props["inert"] = "false"
+        tap.props["backgroundMaterial"] = "glass"
+        tap.handlers.insert("press")
+        XCTAssertTrue(tap.glassInteracts, "an enabled pill's glass presses")
+        tap.props["disabled"] = "true"
+        XCTAssertFalse(tap.glassInteracts, "a disabled pill's glass takes no touch")
+        tap.props["disabled"] = "false"
+        tap.props["inert"] = "true"
+        XCTAssertFalse(tap.glassInteracts, "an inert pill's glass takes no touch")
+    }
+
+    /// `aria-disabled` announces unavailability without stopping the press
+    /// (`docs/contract-for-agents.md`, ARIA disabled).
+    func testAnAriaDisabledTitleStillPresses() throws {
+        let session = ExactApp.shared.makeSession(label: "title-aria-\(UUID().uuidString)")
+        defer { session.destroy() }
+        let p = session.presenter
+        let header = NodeView(id: 1, kind: "view", presenter: p)
+        let tap = NodeView(id: 2, kind: "view", presenter: p)
+        let heading = NodeView(id: 3, kind: "text", presenter: p)
+        heading.props = ["text": "Studio", "accessibilityRole": "heading"]
+        tap.props["accessibilityDisabled"] = "true"
+        tap.handlers.insert("press")
+        AriaCarriers.note(tap, of: p)
+        header.addSubview(tap); tap.addSubview(heading)
+        let group = try XCTUnwrap(HeaderTitle(header: header, heading: heading, tap: tap, apart: []))
+        XCTAssertTrue(group.ariaUnavailable)
+        XCTAssertFalse(group.disabled)
+        XCTAssertFalse(group.inert)
+        let view = HeaderTitleView(host: p.navigationHost)
+        view.update(group, title: "Studio")
+        XCTAssertTrue(view.isEnabled, "aria-disabled leaves the press to run")
+        XCTAssertTrue(view.accessibilityTraits.contains(.notEnabled), "but it reads as unavailable")
     }
 
     /// The fixture booted in a window of a phone's size, its first route shown.

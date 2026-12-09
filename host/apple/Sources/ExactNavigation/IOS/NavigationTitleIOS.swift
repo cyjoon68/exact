@@ -77,7 +77,12 @@ struct HeaderTitle: Equatable {
     struct Glyph: Equatable { let symbol: String?; let text: String }
     /// The element a tap on the title presses.
     let tap: UInt32?
-    let accessibilityDisabled: Bool
+    /// The tap's `aria-disabled`: it reads as unavailable but still presses
+    /// (`docs/contract-for-agents.md`, ARIA disabled).
+    let ariaUnavailable: Bool
+    /// The tap's `disabled` and `inert`, which block its input.
+    let disabled: Bool
+    let inert: Bool
     /// Nodes strictly below `header` whose presented opacity mirrors onto the
     /// title view (`content`, `avatar`, `title`, `subtitle`; LLP 1075.003 §9.10).
     let groupOpacityNodes: [NodeView]
@@ -172,7 +177,10 @@ struct HeaderTitle: Equatable {
                     if child === heading { before = false; continue }
                     if child === mark { continue }
                     guard let name = child.faceSymbol else { continue }
+                    // A hidden symbol is still the bar's to stand for, but it
+                    // draws nothing beside the heading.
                     headingImages.append(child)
+                    guard !child.cssVisibilityHidden else { continue }
                     let tinted = child.ownColor("tint_color") != nil
                     titleGlyphs.append(TitleGlyph(name: name, before: before,
                         light: tinted ? child.carriedChannels("tint_color", dark: false) : nil,
@@ -305,7 +313,9 @@ struct HeaderTitle: Equatable {
         self.spoken = spoken.isEmpty ? subtitle : spoken
         self.rtl = rtl
         self.tap = tap?.id
-        accessibilityDisabled = tap.map { $0.ariaUnavailable || $0.disabled || $0.inert } ?? false
+        ariaUnavailable = tap?.ariaUnavailable ?? false
+        disabled = tap?.disabled ?? false
+        inert = tap?.inert ?? false
         self.groupOpacityNodes = groupOpacityNodes
         self.avatarOpacityNodes = avatarOpacityNodes
         self.headingOpacityNodes = headingOpacityNodes
@@ -326,7 +336,7 @@ struct HeaderTitle: Equatable {
     /// Everything the title is drawn and named from but `accent`: what a route's projection compares.
     var source: String {
         let typography = font.map { "\($0.fontName)/\($0.pointSize)/\(TextEngine.controlWeight($0))" } ?? ""
-        return "\(id):\(avatar?.source ?? ""):\(pill?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(accessibilityDisabled):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
+        return "\(id):\(avatar?.source ?? ""):\(pill?.source ?? ""):\(titleLabel ?? ""):\(subtitle):\(spoken):\(rtl):\(glyphs.map { "\($0.symbol ?? "")/\($0.text)" }.joined(separator: "\u{1F}")):\(tap ?? 0):\(ariaUnavailable):\(disabled):\(inert):\(titleGlyphs.map(\.source).joined(separator: "\u{1F}")):\(typography):\(tracksOpacity)"
     }
     static func == (a: HeaderTitle, b: HeaderTitle) -> Bool {
         a.source == b.source && a.font == b.font && a.family == b.family && a.accent === b.accent
@@ -500,9 +510,11 @@ final class HeaderTitleView: UIControl {
                       height: max(fitted.height + pad[0] + pad[2], 44))
     }
     /// Pins the stack to the pill's four physical padding edges, or centres it
-    /// in the title when there is no pill.
-    private func pinStack(_ pill: HeaderTitle.Pill?) {
-        if pillPinned != (pill != nil) {
+    /// in the title when there is no pill. `moved`: the stack changed superview,
+    /// which took its constraints with it, so they are installed again even
+    /// when the pin set is the one it had.
+    private func pinStack(_ pill: HeaderTitle.Pill?, moved: Bool = false) {
+        if moved || pillPinned != (pill != nil) {
             pillPinned = pill != nil
             NSLayoutConstraint.deactivate(pillPinned
                 ? [stackLeading, stackTrailing, stackTop, stackBottom, stackCenterX, stackCenterY]
@@ -567,8 +579,9 @@ final class HeaderTitleView: UIControl {
         if avatar.alpha != avatarAlpha { avatar.alpha = avatarAlpha }
         if title.alpha != titleAlpha { title.alpha = titleAlpha }
         if subtitle.alpha != subtitleAlpha { subtitle.alpha = subtitleAlpha }
-        // A title too faint to see is no element, and neither are the labels it is drawn with.
-        let accessible = visibleOpacity >= 0.01
+        // A title too faint to see, or one whose press is inert, is no
+        // element, and neither are the labels it is drawn with.
+        let accessible = visibleOpacity >= 0.01 && opacityGroup?.inert != true
         if isAccessibilityElement != accessible { isAccessibilityElement = accessible }
         if accessibilityElementsHidden == accessible { accessibilityElementsHidden = !accessible }
     }
@@ -698,10 +711,13 @@ final class HeaderTitleView: UIControl {
         subtitle.isHidden = group.subtitle.isEmpty
         texts.isHidden = text.isEmpty && group.titleGlyphs.isEmpty && group.subtitle.isEmpty
         texts.alignment = group.avatar == nil ? .center : .leading
-        isEnabled = group.tap != nil && !group.accessibilityDisabled
+        // `aria-disabled` announces unavailability without stopping the press;
+        // `disabled` and `inert` block it (`docs/contract-for-agents.md`).
+        isEnabled = group.tap != nil && !group.disabled && !group.inert
         accessibilityLabel = group.titleLabel ?? text
         accessibilityValue = group.subtitle.isEmpty ? nil : group.spoken
-        accessibilityTraits = group.tap == nil ? .header : group.accessibilityDisabled ? [.button, .notEnabled] : .button
+        accessibilityTraits = group.tap == nil ? .header
+            : group.ariaUnavailable || group.disabled || group.inert ? [.button, .notEnabled] : .button
         accessibilityIdentifier = group.testId
         // The group's own surface, when it draws glass: a capsule around the
         // mark and the heading, at the padding and height the author wrote.
@@ -723,12 +739,15 @@ final class HeaderTitleView: UIControl {
         // adapts the mark's and the heading's foreground to the glass; the
         // stack's constraints stay against the title's content, which holds
         // the capsule too.
+        var moved = false
         if group.pill != nil, stack.superview !== capsule.contentView {
             capsule.contentView.addSubview(stack)
+            moved = true
         } else if group.pill == nil, stack.superview !== content {
             content.addSubview(stack)
+            moved = true
         }
-        pinStack(group.pill)
+        pinStack(group.pill, moved: moved)
         refreshPresentedOpacity()
         invalidateIntrinsicContentSize()
     }
