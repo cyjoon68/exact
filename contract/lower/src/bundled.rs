@@ -230,18 +230,27 @@ fn image_svg(
 }
 
 /// The refusal for a `selected-image` literal that is not a bundled raster: the
-/// bar decodes a picture, so a symbol, an SVG and a remote URL name none. A
-/// computed source may name any raster; every string leaf it can take is checked.
+/// bar decodes a picture, so a symbol, a `data:` URL, an SVG and a remote URL
+/// name none. A computed source may name any raster; every string leaf it can
+/// take is checked.
 pub(crate) fn selected_image_refusal(name: &str, value: &Expr) -> Option<LowerError> {
     let mut leaves = Vec::new();
     literals(value, &mut leaves);
     let (source, at) = leaves.into_iter().find(|(source, _)| {
+        let lower = source.to_ascii_lowercase();
         source.starts_with("symbol:")
+            || lower.starts_with("data:")
             || source.contains("://")
-            || source.to_ascii_lowercase().ends_with(".svg")
+            || lower
+                .split(|c| c == '?' || c == '#')
+                .next()
+                .unwrap_or("")
+                .ends_with(".svg")
     })?;
     let why = if source.starts_with("symbol:") {
         "a symbol is UIKit's own glyph, not a bundled raster"
+    } else if source.to_ascii_lowercase().starts_with("data:") {
+        "a `data:` URL is not a file bundled with the app"
     } else if source.contains("://") {
         "a remote URL is not bundled with the app"
     } else {
