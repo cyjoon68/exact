@@ -3811,11 +3811,12 @@ minimum or maximum widths still size the control's layout box.
 What lies over the page beneath a modal `dialog` is the platform's dim:
 UIKit's beneath a sheet or the top layer, the web's and the painted hosts'
 scrim. To colour it, write CSS's `::backdrop` as a block under the `dialog`
-(its value may compute) or in a `style`; it admits `background-color` alone,
-with its own alpha, so `transparent` lays nothing over the page and a
-full-window panel that paints its own dim is not dimmed twice. The dim fades
-in as the dialog opens and out as it leaves (LLP 1035.001 D11; `contract
-vocab ::backdrop`):
+(its value may compute) or in a `style`; its `background-color` has its own
+alpha, so `transparent` lays nothing over the page and a full-window panel
+that paints its own dim is not dimmed twice. Its `backdrop-filter` filters
+the whole window beneath that colour. Both come and go with the dialog, fading
+where the platform fades its dim (LLP 1035.001 D11; `contract vocab
+::backdrop`):
 
 ```contract
 component App
@@ -6703,8 +6704,8 @@ the gate cancels pending work. A refused action is spent until its key changes o
 its gate reopens; a refused input commit queues nothing. On the agent's clock,
 `clock settle` runs this work without advancing time. A reload starts fresh.
 The compiler rejects an action that can write or refresh its own trigger's inputs,
-including through derives, resource arguments, called actions, mutations or other
-change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
+including through derives, resource arguments, called actions, a mutation it sends
+(its `refreshes` and its `then`) or other change tasks (`analyze-change-cycle`). Keep pure computed values in `derive`.
 `change` takes no timer options; existing `after` and `every` schedules keep their
 elapsed-time behavior.
 
@@ -7493,7 +7494,8 @@ selected standard items. Its whitespace-separated list must be literal; unknown
 ids and non-root use are refused. The fixed ids are `close-all`, `show-tab-bar`, `show-all-tabs`, `enter-full-screen`,
 `minimize`, `zoom`, `bring-all-to-front`, `show-previous-tab`, `show-next-tab`,
 `move-tab-to-new-window`, `merge-all-windows`, `back` (Go ▸ Back), `forward` (Go ▸ Forward), `develop` (the
-Develop menu; its chords stay), `paste-and-match-style`, `find`,
+Develop menu; its chords, ⌘R, ⌘O or ⇧⌘O, ⌘D and ⌥⌘T, stay. `EXACT_DEV_MENU=0` at launch, or at build
+when the launch sets none, removes the menu and its chords), `paste-and-match-style`, `find`,
 `spelling-and-grammar`, `substitutions`, `transformations`, `app-help` (Help ▸
 *App* Help), `actual-size`, `zoom-in`, `zoom-out`.
 Other standard items remain; other hosts ignore removal.
@@ -10005,7 +10007,11 @@ bar puts the content at 122. On an edge the route clears, every box whose final 
 edge stays clear of the band reads `var(--exact-safe-area-inset-<edge>)` as 0. If the route
 ends at 810 in an 844-point viewport, an absolutely positioned child at `bottom="-12px"`
 relative to the route ends at 822 and reads 12 on that edge. A scroller at the route's top or bottom
-reaches into the band there and takes it as its content inset. `-exact-safe-area-ignore` on
+reaches into the band there and takes it as its content inset. One that starts where the band ends,
+below a box laid out in the band (a list under a header that fills a title bar the page covers), is
+not at the route's top and stays in its own box. So does a box with only a background colour
+that such a box lays out in the band, as a hairline along that header's bottom: it paints where it
+lies. `-exact-safe-area-ignore` on
 the route or a box inside it takes the band back:
 `container` for every edge, `container top` for one, `keyboard` for the keyboard's region. A
 box that takes an edge is extended to the band's outer side and reads the band's depth there,
@@ -10175,8 +10181,9 @@ scale · transform · T(−origin)` (CSS Transforms 2 §6.1; LLP 1055.000 D5). I
 animates in `keyframes`, `transition`, and `animation-timeline` on the web, iOS, tvOS,
 macOS, Linux, Windows and Android (on macOS an `iframe`, and a glass in a `glassGroup`,
 keep the list's translation, rotation and scale and draw upright; on Android a text field
-draws and takes touches with its box, but its selection handles, magnifier and
-accessibility bounds stay at the box's upright corner). In `keyframes` and `transition`,
+draws and takes touches with its box, and its view takes the box's translation, rotation
+and scale, leaving only a shear upright for its selection handles, magnifier and
+accessibility bounds). In `keyframes` and `transition`,
 matching primitives interpolate linearly (keeping `skewX`, `skewY` and `skew` distinct),
 `none` and shorter prefixes pad with identity functions when no `matrix()` remains,
 mismatched suffixes decompose via 2D matrix decomposition, and a singular mismatched

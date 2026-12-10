@@ -826,6 +826,23 @@ export async function attachWebTarget({
             await call('Emulation.setSafeAreaInsetsOverride', { insets: {} });
             carrierState.safeArea = undefined;
           }
+          if (carrierState.fold.posture !== 'continuous') {
+            await call('Emulation.clearDevicePostureOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+          }
+          if (carrierState.fold.cols > 1 || carrierState.fold.rows > 1 || carrierState.fold.gap > 0) {
+            await call('Emulation.clearDisplayFeaturesOverride').catch(e => {
+              if (!/wasn't found|not found|unknown/i.test(String(e?.message ?? e))) throw e;
+            });
+            await call('Emulation.setDeviceMetricsOverride', {
+              width: size[0],
+              height: size[1],
+              deviceScaleFactor: scale ? 0 : 1,
+              mobile: false,
+            });
+          }
+          carrierState.fold = { posture: 'continuous', cols: 1, rows: 1, gap: 0 };
           await carryDisplayMode(null);
           await carryAnyInput(null);
           for (const name of Object.keys(emulated)) delete emulated[name];
@@ -887,8 +904,8 @@ export async function attachWebTarget({
         return r;
       },
       // the browser's emulation through CDP, the glue's substitute where it offers none (agent-prefer.mjs)
-      prefer(media, page, fold, mode) {
-        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale });
+      prefer(media, page, fold, mode, tag = null) {
+        return preferWeb({ media, page, fold, mode, emulated, state: carrierState, carryDisplayMode, carryAnyInput, call, evaluate, frame, ask, scale, tag });
       },
       // A click with modifiers named holds them as a keyboard does (`heldForClick`; Charlie, 2026-10-07).
       input(id, kind, opts) {
@@ -972,12 +989,13 @@ export async function attachWebTarget({
           }
         }
         const outOfBox = r != null && point != null && (point[0] < 0 || point[1] < 0 || point[0] >= r.w || point[1] >= r.h);
+        const placed = point != null || opts.x != null || opts.y != null;
         if (id != null && (['press', 'contextmenu', 'dblclick', 'auxclick', 'clicks', 'mouse'].includes(kind) || (kind === 'hover' && outOfBox))) {
           // An ancestor under the point takes the press itself, never the target's handlers: a miss, unless the target
           // passes its presses through (`pointer-events: none`), as a person's would be (reader: a tap between a run's
           // lines reported success). Out-of-box points (candidate SVG overflow) must hit the target or a descendant.
           const why = await evaluate(
-            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || (!${outOfBox} && hit.contains(el) && getComputedStyle(el).pointerEvents === 'none') ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the ${kind === 'hover' ? 'hover' : 'press'}: no box the target draws is there' : name + ' covers its middle'; })()`,
+            `(() => { const view = exact.views.get(${id}), el = exact.backButton?.(view) ?? view, hit = (el?.getRootNode() ?? document).elementFromPoint(${x}, ${y}), name = hit && (hit.dataset?.view ? 'node #' + hit.dataset.view : hit.tagName.toLowerCase()); return !el ? null : !hit ? (${pageOutside})({ id: ${id} }) : el === hit || el.contains(hit) || (!${outOfBox} && hit.contains(el) && getComputedStyle(el).pointerEvents === 'none') ? null : hit.contains(el) ? name + ', which holds it, is under the point and would take the ${kind === 'hover' ? 'hover' : 'press'}: no box the target draws is there' : name + ' covers ${placed ? 'that point' : 'its middle'}'; })()`,
           );
           if (why) throw new Error(`tap #${id} at (${x}, ${y}): ${why}`);
         }

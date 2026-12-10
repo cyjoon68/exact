@@ -324,6 +324,7 @@ export function perfExpectation(measured, st, resources = []) {
     if (!sites.length && !measured.components?.has(st.target)) { read = measured.under.get(st.target); sites = read?.sites; }
     if (!sites) return `"${st.target}" names no component in the development source map and no view on screen when the \`perf\` block at line ${measured.line} began`;
     if (read.truncated) return `\`expect perf ${said}\` cannot be counted: the \`perf\` block at line ${measured.line} read ${read === measured.whole ? 'the whole page' : 'that view'} past a \`perf\` read's bounds (500 sites, 20000 views; ${read.walked} walked), which leaves sites out; name the \`testId\` of a view that holds fewer`;
+    if (read.removed) return `\`expect perf ${said}\` cannot be counted: "${st.target}" left the screen during the \`perf\` block at line ${measured.line}`;
     got = sites.reduce((n, x) => n + count(x), 0);
     by = sites.filter((x) => count(x) > 0).sort((a, b) => count(b) - count(a)).slice(0, 3)
       .map((x) => `${x.source?.status === 'compatible' ? `${x.source.file.split('/').pop()}:${x.source.line}` : `site ${x.site}`} ${count(x)}`);
@@ -626,47 +627,46 @@ async function propertyFailure(p, line, state, previous, s, file, test, step, in
  * `atLine({ name, index, line, last, op })` runs before each step of a test, `atResult(result)` as each test's result
  * lands: a run's caller says where a long test is and what each test did as it goes, not only at the run's end.
  */
-export async function runTests({ host, browser, file, plan, app, size, env, webDist, webPool, planCache, testCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
+/** Compile an authored `.test.contract` file against `appDir` with the Contract test compiler. */
+export function compileTestFile({ file, appDir, onMissingCompiler }) {
+  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
+  if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
+  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', appDir],
+    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
+  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
+  return JSON.parse(c.stdout);
+}
+
+/** Why `t` will not launch on `host` (skipped out of `on` scope, or refused by `sourceHoldRefusal`), else null. */
+export function testUnlaunched(t, host) {
+  const scope = testScope(host);
+  if (t.hosts && !t.hosts.includes(scope)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
+  const refusal = sourceHoldRefusal(t, host);
+  return refusal ? { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] } : null;
+}
+
+export async function runTests({ host, browser, file, authored: precompiled, plan, app, size, env, webDist, webPool, planCache, testCache, noCache = false, gate, jobs, workers, device = false, phone, reader, url, seed, locale, formatLocale, timeZone, epoch, platform, failFetch, storage = 'test', touch = 'agent', chrome: bars = 'agent', scale, atEnd, atStep, atLine, atResult, port, running, appServerUrl = running?.url, only, testIndex, replayLaunch, replayShots, ax: launchAx, onMissingCompiler } = {}) {
   const selected = resolveApp(app);
   // Where the host keeps its stores and reads its build receipts (a drive's env overrides the driver's).
   const launched = { ...process.env, ...(env ?? {}) };
   const isDevice = Boolean(device);
   const scopedSelected = scopeAppTarget(selected, launched);
-  // Resolve the Android carrier and native binary once for size checks, grant lookup, and every session launch/reload.
+  // Resolve the Android carrier once for size checks, grant lookup, and every session launch/reload.
   const androidReader = host === 'android'
     ? Boolean(launched.EXACT_ANDROID_BIN ? launched.EXACT_ANDROID_BIN.endsWith('.apk') : (reader ?? launched.EXACT_ANDROID_READER))
     : reader;
-  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
   const apk = host === 'android' && androidReader;
   if (apk && size) throw new Error('test android: --size does not reach the APK, which runs at the phone\'s size; --headless takes it');
-  const explicitWebDist = webDist;
-  webDist ??= defaultWebDist(selected);
-  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
-  // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
-  const granted = faultGrants({ host, url, webDist: elsewhere ? explicitWebDist : webDist, env: launched });
-  let schema = '';
-  try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
-  // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
-  const backends = url ? [] : loopbackOrigins(resolve(webDist));
-  const compiler = contractTool({ targetDir: process.env.CARGO_TARGET_DIR, onMissing: onMissingCompiler });
-  if (!compiler) throw new Error('cannot compile the authored tests without the Contract compiler');
-  const c = spawnSync(compiler.cmd, [...compiler.pre, 'test', resolve(file), '--app', selected.dir],
-    { cwd: ROOT, env: compiler.env, encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (c.error || c.status !== 0) throw new Error(c.stderr?.trim() || c.error?.message || 'contract test compiler failed');
-  const authored = JSON.parse(c.stdout), properties = authored.properties.filter(p => p.kind === 'always');
+  const authored = precompiled ?? compileTestFile({ file, appDir: selected.dir, onMissingCompiler });
+  const properties = authored.properties.filter(p => p.kind === 'always');
   const unchecked = authored.properties.filter(p => p.kind !== 'always').reduce((n, p) => n + Math.max(1, p.lines.length), 0);
   if (unchecked) console.error(`properties on ${host}: ${unchecked} lines not checked (after, its frames and commands, and never refuses); the driver exposes no commit trace`);
   let propertyChecks = 0, propertyFalse = 0;
-  const scope = testScope(host), inScope = (t) => !t.hosts || t.hosts.includes(scope);
   const tests = authored.tests.map((t, index) => ({ ...t, index }))
     .filter(t => (only == null || t.name.includes(only)) && (testIndex == null || t.index === testIndex));
   // A test scoped to other hosts is skipped, and one this host refuses (`sourceHoldRefusal`) fails at its line. Neither
   // launches, so none of its fixtures resolve, and a run that launches no test asks for no backend or server.
-  const unlaunched = (t) => {
-    if (!inScope(t)) return { name: t.name, index: t.index, failures: [], notes: [], skipped: `on ${t.hosts.join(', ')}` };
-    const refusal = sourceHoldRefusal(t, host);
-    return refusal && { name: t.name, index: t.index, failures: [`${t.name}: ${refusal}`], notes: [] };
-  };
+  const unlaunched = (t) => testUnlaunched(t, host);
   const results = [], landed = (result) => { results.push(result); atResult?.(result); };
   const outcome = () => {
     const failed = results.filter((r) => r.failures.length).length, skipped = results.filter((r) => r.skipped).length;
@@ -676,6 +676,16 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
   };
   const activeTests = tests.filter((t) => !unlaunched(t));
   if (!activeTests.length) { for (const t of tests) landed(unlaunched(t)); return outcome(); }
+  const nativeBin = host !== 'web' ? resolveNativeBinary(scopedSelected, host, launched, { reader: androidReader, device: isDevice }) : null;
+  const explicitWebDist = webDist;
+  webDist ??= defaultWebDist(selected);
+  const elsewhere = host === 'web' && /^https?:\/\//i.test(url ?? '');
+  // A fetch prefix outside every grant fails nothing (sb4 farm wave 4, lane 070: an origin moved in app.ts only).
+  const granted = faultGrants({ host, url, webDist: elsewhere ? explicitWebDist : webDist, env: launched });
+  let schema = '';
+  try { schema = readFileSync(resolve(selected.dir, '../snapback/schema.q'), 'utf8'); } catch { /* No schema beside this app. */ }
+  // What `fresh` resets: every loopback origin the app's web build fetches (its net.fetch grants).
+  const backends = url ? [] : loopbackOrigins(resolve(webDist));
   if (host === 'web' && !url) await backendPreflight(selected, resolve(webDist));
   // The Snapback dev servers the tests share, and each one's head before the first test (`backendHead`).
   const snapback = Object.values(selected.manifest?.typescript?.sources ?? {}).some(p => /(?:^|\/)snapback4\/(?:ts|online)\/?$/.test(p));
@@ -1300,7 +1310,11 @@ export async function runTests({ host, browser, file, plan, app, size, env, webD
             for (const inner of st.steps) await runStep(inner, Infinity, `${t.name}: line ${inner.line}`);
             current = st.line;
             measured = { line: st.line, components, whole: perfDelta(whole, await s.perf(), { partial: true }), under: new Map() };
-            for (const [name, before] of under) measured.under.set(name, perfDelta(before, await s.perf(name), { partial: true }));
+            for (const [name, before] of under) {
+              let after;
+              try { after = await s.perf(name); } catch (e) { if (e?.transport || e?.malformed) throw e; }
+              measured.under.set(name, after ? perfDelta(before, after, { partial: true }) : { sites: [], removed: true, truncated: !!before.truncated, walked: before.walked });
+            }
             break;
           }
           case 'expect-perf': {

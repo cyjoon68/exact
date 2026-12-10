@@ -56,7 +56,7 @@ mod selection;
 mod shadows;
 mod tasks;
 pub use bounds::MAX_TYPE_DEPTH;
-pub use checks::can_unify;
+pub use checks::{can_unify, KEY_HANDLER, LIST_KEY};
 pub use payload::{handler_arity_message, handler_parameters, handler_signature};
 pub use selection::{event_record, EventRecordFields};
 /// The strings call and the tables it is checked against (LLP 1060).
@@ -881,6 +881,9 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             } else {
                 (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
             };
+            if matches!(op, BinOp::Eq | BinOp::Ne) {
+                held::compared(&ta, &tb, *span)?;
+            }
             // An operand still `?` (a derive not yet settled in the fixpoint)
             // defers the whole expression; the fixpoint retries it.
             if ta == Ty::Unknown || tb == Ty::Unknown {
@@ -939,7 +942,6 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                     Ty::Bool
                 }
                 BinOp::Eq | BinOp::Ne => {
-                    held::compared(&ta, &tb, *span)?;
                     if ta.unify(&tb).is_none() {
                         let note = records::nominal_note(&ta, &tb, shapes);
                         return err(

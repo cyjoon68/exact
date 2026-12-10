@@ -1308,22 +1308,10 @@ impl<'a> Lowerer<'a> {
             }
         }
         match target {
-            tags::AttrTarget::Shorthand => self.bind_shorthand(a, scope, locals, font, bindings)?,
-            tags::AttrTarget::Flex => {
-                for (index, row) in [StyleId::FlexGrow, StyleId::FlexShrink, StyleId::FlexBasis]
-                    .into_iter()
-                    .enumerate()
-                {
-                    let value = values::flex_component(&a.value, index)?;
-                    let component = Attr { value, ..a.clone() };
-                    let (code, ty) = self.typed_code(&component.value, scope, locals)?;
-                    if index < 2 && ty.is_string() {
-                        return err("lower-attr-type", "a computed `flex` must be a number, a literal CSS shorthand or a choice of literal shorthands; for a computed basis write the longhands, as in `flex-grow=1 flex-shrink=1 flex-basis=w`", a.span);
-                    }
-                    self.check_style(&component, &[row], &ty, font, scope)?;
-                    bindings.push(style_row(row, code, a.written));
-                }
+            tags::AttrTarget::Shorthand => {
+                self.bind_shorthand(a, scope, locals, font, bindings, whole)?
             }
+            tags::AttrTarget::Flex => self.bind_flex(a, scope, locals, font, bindings, whole)?,
             tags::AttrTarget::Styles(rows) => {
                 let fallback = values::fallback_tokens(a, rows)?;
                 let unchanged_fallback = matches!(fallback, std::borrow::Cow::Borrowed(_));
@@ -1348,21 +1336,16 @@ impl<'a> Lowerer<'a> {
                 }
                 // CSS's one-to-four-value box shorthands: a binding a side.
                 if values::four_sided(rows) {
-                    shorthands::computed_list(self, scope, &a.name, &a.value)?;
-                    if let Some(sides) = shorthands::sides(&a.name, &a.value)? {
-                        for (&row, value) in rows.iter().zip(sides) {
-                            let (code, ty) = self.typed_code(&value, scope, locals)?;
-                            let side = Attr { value, ..a.clone() };
-                            self.check_style(&side, &[row], &ty, font, scope)?;
-                            bindings.push(style_row(row, code, a.written));
-                        }
+                    let authored_ok =
+                        whole && unchanged_fallback && a.written && !a.name.starts_with("::");
+                    if self.bind_four_sided(a, rows, scope, locals, font, bindings, authored_ok)? {
                         return Ok(());
                     }
                 }
                 // @ref LLP 1121 D3 — a duration or easing token is written into its `transition` or
                 // `animation` before the codec reads it (the loader wrote a literal's in; this is an
                 // expansion's), and a length token into grid tracks.
-                let written = rows
+                let motion_written = rows
                     .iter()
                     .any(|r| {
                         matches!(
@@ -1382,28 +1365,45 @@ impl<'a> Lowerer<'a> {
                             &crate::theme::motion_tokens(),
                         )
                     })
-                    .flatten()
-                    .or_else(|| values::grid_tokens(a, rows).map(|g| vec![g]));
-                let a = written.as_ref().map_or(a, |m| &m[0]);
+                    .flatten();
+                let grid_written = motion_written
+                    .is_none()
+                    .then(|| values::grid_tokens(a, rows).map(|g| vec![g]))
+                    .flatten();
+                let authored_map = grid_written
+                    .as_ref()
+                    .map(|_| theme::authored_literals_in(&a.value));
+                let orig = a;
+                let a = motion_written
+                    .as_ref()
+                    .or(grid_written.as_ref())
+                    .map_or(a, |m| &m[0]);
                 let (code, ty) = self.typed_code(&a.value, scope, locals)?;
-                let pressed = rows
-                    .contains(&StyleId::PressTranslate)
-                    .then(|| crate::lint::press_translation_arms(a, self.root, scope));
-                values::check_whole_style_value(
+                let pressed = (rows.contains(&StyleId::PressTranslate)
+                    && !matches!(a.value, Expr::Str(..)))
+                .then(|| crate::lint::press_translation_arms(a, self.root, scope));
+                let authored_ok = whole
+                    && unchanged_fallback
+                    && motion_written.is_none()
+                    && pressed.is_none()
+                    && orig.written
+                    && !orig.name.starts_with("::");
+                let mut errs = Vec::new();
+                values::check_style_all(
                     pressed.as_ref().unwrap_or(a),
                     rows,
                     &ty,
                     font,
                     scope,
                     &self.types.shapes,
-                    || {
-                        whole
-                            && unchanged_fallback
-                            && written.is_none()
-                            && pressed.is_none()
-                            && self.is_authored_whole(a)
-                    },
-                )?;
+                    authored_map.as_ref(),
+                    &|s, raw| authored_ok && self.is_authored_literal(s, raw),
+                    &mut errs,
+                );
+                if !errs.is_empty() {
+                    self.errors.extend(errs);
+                    return Ok(());
+                }
                 for &row in rows {
                     bindings.push(style_row(row, code, a.written));
                 }

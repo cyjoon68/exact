@@ -180,7 +180,7 @@ extension Presenter {
             if i < current.count && current[i] === child { continue }
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
-            container.insertSubview(child, at: i)
+            container.placeChildView(child, at: i, current: current)
             if let was {
                 current.remove(at: was)
                 current.insert(child, at: i)
@@ -252,7 +252,7 @@ extension Presenter {
                   controls.controls[id] == nil, segments.control(of: id) == nil,
                   !materialNodes.contains(id), !contextNodes.contains(id), !webNodes.contains(id),
                   !owners.hasEntry(id), !hasViewportEntry(id),
-                  !boxAnimations.tracks(id), !fixedOverlay.isLifted(v), !flightHost.isFlying(v),
+                  !boxAnimations.tracks(id), !fixedOverlay.isLifted(v), !fixedOverlay.ownsHolder(for: v), !flightHost.isFlying(v),
                   tableGrid.sizes[id] == nil, tableGrid.places[id] == nil,
                   !modals.retainsRemovedView(v), !navigation.retainsRemovedView(v),
                   v.glassGroupView == nil, v.extras?.transformRecognizer == nil, v.extras?.heightRecognizer == nil,
@@ -331,7 +331,7 @@ extension Presenter {
         listRowDependencies?.forget(id)
         views[id]?.holdGone()
         elements.destroyed(id)
-        stickies.forget(id); fixedOverlay.forget(id)
+        stickies.forget(id); fixedOverlay.forget(id, owner: views[id] ?? leaving[id]?.view, members: leaving[id]?.members ?? [])
         tableGrid.forget(id)
         flightHost.forget(id)
         if flats.isFlat(id) { flats.destroy(id); return }

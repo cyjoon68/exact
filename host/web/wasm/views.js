@@ -1,7 +1,7 @@
 import { symbolSize, symbolPlaceholder, symbolMask, syncSymbolPlaceholder, symbolFit, tintFits, naturalSize, completeFailed } from "../symbol-geometry.js";
 import { downForDrag, dragPathFrom, elementOf, observeDragInput, pressedAt } from "../drag-input.js";
 import { picker, documentsGlue, track, iframeLoading, localAssetURL, host, agentMode, pageFacts, pageNative, loadAfterPaint, moduleReady, views, writeIn, now, afterNativePaint, log, retiredViews, lists, root, encoder, readOut, imageProbes, inflight, IMAGE_ERROR, CORS_ERROR, heldValues, composing, loadDecorations, markupPending, scrollDocs, followScroll, pendingScrolls, DATA_LIMIT, authoredDisabled, holdWake, holdOrientation } from "../glue.js";
-import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport } from "../navigation.js";
+import { resolveShortcuts, pageGivenFiles, commitGuestOrigin, frameURL, refuseURL, fieldText, replaceFieldText, valuedControl, renderMarkup, editMenu, inertAncestor, contextAt, liveById, navigates, navigableURL, linkHref, htmlAnchor, writeLinkHref, dataURL, settleValue, fitVisualViewport, authorRole, projectedRole } from "../navigation.js";
 import { send } from "./commit.js";
 import { attach, declare } from "./input.js";
 import { loadOnce } from '../load-once.js';
@@ -508,6 +508,21 @@ export function writeDraggable(el, value) {
 }
 
 export function applyProps(el, set, clear, adopting = false) {
+  const writeText = (value) => {
+    if (el.childElementCount === 0) {
+      if (el.textContent !== value) el.textContent = value;
+      return;
+    }
+    // Keep child run elements intact: a valued text's own text is its leading text node.
+    const n = el.firstChild;
+    if (n?.nodeType !== 3) {
+      if (value) el.prepend(value);
+    } else if (!value) {
+      n.remove();
+    } else if (n.data !== value) {
+      n.data = value;
+    }
+  };
   // A focused control this batch disables loses the focus once the batch is applied (`blurDisabledFocus`).
   if (set?.disabled === "true" && el === document.activeElement && !host.disabledFocus?.has(el)) {
     (host.disabledFocus ??= new Map()).set(el, undefined);
@@ -567,8 +582,8 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       if (el.localName === "time" && el.childElementCount) {
         el.exactLiveTime?.text(null);
-      } else {
-        el.textContent = "";
+      } else if (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) {
+        writeText("");
       }
     } else if (name === "value") {
       el.exactValue = undefined;
@@ -593,6 +608,8 @@ export function applyProps(el, set, clear, adopting = false) {
       el.inert = false;
     } else if (name === "href" && htmlAnchor(el)) {
       writeLinkHref(el, null);
+    } else if (name === "role") {
+      if (!projectedRole(el)) el.removeAttribute(name);
     } else {
       el.removeAttribute(name);
     }
@@ -639,8 +656,8 @@ export function applyProps(el, set, clear, adopting = false) {
       }
       if (el.localName === "time" && el.childElementCount) {
         el.exactLiveTime?.text(value);
-      } else if (el.childElementCount === 0 && el.textContent !== value) {
-        el.textContent = value;
+      } else if (el.getAttribute("markup") !== "markdown" && !el.hasAttribute("data-atoms")) {
+        writeText(value);
       }
     } else if (name === "markupPieces") {
       if (!renderMarkup(el, value, adopting)) continue;
@@ -735,6 +752,9 @@ export function applyProps(el, set, clear, adopting = false) {
         refuseURL(el, name, value);
       } else if (name === "href" && htmlAnchor(el)) {
         writeLinkHref(el, value, v);
+      } else if (name === "role") {
+        if (!same) el.setAttribute(name, v);
+        authorRole(el);
       } else if (!same && v !== null) {
         el.setAttribute(name, v);
       }

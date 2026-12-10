@@ -1105,7 +1105,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
                 syncAncestorsCover()
                 sv.frame = scrollFrame
             }
-            presenter?.scrollers.insert(id)
+            presenter?.scrollers.insert(id); presenter?.fixedOverlay.raise(in: self)
         }
         if ox != "scroll" && ox != "auto" && oy != "scroll" && oy != "auto", let sv = scroll {
             // Neither axis scrolls any more: the children come back out.
@@ -1118,7 +1118,7 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
             }
             detachScroll(sv)
             presenter?.covers.report("scroller-\(id)", [:])
-            presenter?.scrollers.remove(id)
+            presenter?.scrollers.remove(id); presenter?.fixedOverlay.raise(in: self)
         }
         scroll?.scrollsX = (ox == "scroll" || ox == "auto")
         scroll?.scrollsY = (oy == "scroll" || oy == "auto")
@@ -1478,7 +1478,8 @@ package final class NodeView: NSView, NSTextViewDelegate, NSTextFieldDelegate {
     package override func accessibilityPerformPress() -> Bool {
         if isSurfaceControl { return control("down") && control("up") }
         guard !disabled, !inert, pressable else { return false }
-        DispatchQueue.main.async { [weak self] in if let self { self.presenter?.press(self.id) } }
+        let incarnation = incarnation // a list may renew it for another item before then
+        DispatchQueue.main.async { [weak self] in if let self, self.incarnation == incarnation { self.presenter?.press(self.id) } }
         return true
     }
     package override func rightMouseDown(with event: NSEvent) {

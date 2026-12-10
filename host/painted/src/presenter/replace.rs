@@ -75,6 +75,7 @@ impl<D: DataSource> Presenter<D> {
             surfaces: _,
             brush: _,
             ranges: _,
+            svg_hit_cache: _,
             menu: _,
             menu_row: _,
             menu_scroll: _,
@@ -167,6 +168,7 @@ impl<D: DataSource> Presenter<D> {
             pointer_buttons: _,
             scheme: _,
             device: _,
+            pending_device: _,
             #[cfg(any(target_os = "android", test))]
                 fine_pointer: _,
             text_scale: _,
@@ -289,6 +291,7 @@ impl<D: DataSource> Presenter<D> {
         self.holds_changed();
         self.back_changed();
         self.hosts += 1;
+        self.svg_hit_cache.get_mut().clear();
         self.host.runner_mut().set_console(console_line);
         self.measure();
     }

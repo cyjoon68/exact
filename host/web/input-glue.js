@@ -1,6 +1,6 @@
 import { navigation, navigationRoots, treeWatch, clickFromInput, suppressPointerClick, capturePointer, recapturePointer, holdsPointerCapture, releaseCapturedPointer, reconcileCapturedClick, focusStack, openLayers, viewChildren, knowsPopoverOpen, withOpenPopovers, linkDestination, menuRowFocusable } from './navigation.js';
 import { dragEvent, installPreGlueDropGuard } from './drag-in.js';
-import { performShortcut, replayShortcuts, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
+import { performShortcut, replayShortcuts, replayMenuKeys, radioUsable, roveAllowed, rove, radioStops, radioArrow, openMenuButton, watchMenuHover } from './shortcut-keys.js';
 // Input-only glue: loaded after the baked first pixel, independently of data readiness.
 import "./prompt-glue.js"; // a prompt's Return
 import "./alert-message.js"; // a grouped alert's message box
@@ -163,7 +163,9 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
       || (a.target && a.target !== "_self") || a.hasAttribute("download")) { if (press) event.stopPropagation(); return; }
     const shown = navigation.entry?.url ?? location.pathname + location.search;
-    const url = linkDestination(a, shown), to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
+    const url = linkDestination(a, shown);
+    if (!url) return;
+    const to = url.pathname + url.search, here = navigation.entry ? navigation.samePage(to) : to === shown.split("#")[0];
     // (A JS-target page with no GPU surface writes nothing in: its route table is its own.)
     const { wasm, writeIn = () => 0, navigate, go } = globalThis.exact;
     if (url.origin !== location.origin || wasm.exact_route_match(writeIn(to)) !== 1) return;
@@ -630,7 +632,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
     refreshPaint(el, state);
     const inTimings = parsePressTiming(ownPress(el, "--exact-press-timing-in"));
     const timings = (down ? inTimings : null)
-      ?? parsePressTiming(ownPress(el, "--exact-press-timing"));
+      ?? parsePressTiming(getComputedStyle(el).getPropertyValue("--exact-press-timing").trim());
     const native = nativeButton(el);
     for (const property of new Set([...state.tracks.keys(), ...current])) {
       // Only a native button's opacity and transforms can take timing from the authored transition.
@@ -1187,6 +1189,7 @@ export function createInputHandlers({ root, views, retiredViews, ready, inertAnc
   return {
     arrive, // once the piece is made (the stack as it stands), then after each commit's tree, its focus commands and its `autofocus`
     ...(SHORTCUTS && { replayShortcuts(keys) { replayShortcuts(keys, root, inertAncestor, backButton); } }),
+    ...(ROVING && { replayMenuKeys(keys) { replayMenuKeys(keys, root, ready); } }),
     dragLine, // a drag's record at `el` at the current layout, which documents-glue.js takes before a step's handlers run
     ...(WASM_HOST && {
       // @ref LLP 1005 §3 — `pointerdown`/`pointerup`, DOM's own: a pointer

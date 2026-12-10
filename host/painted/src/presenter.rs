@@ -396,6 +396,8 @@ pub struct Presenter<D: DataSource> {
     access_boxes_serial: u64,
     /// The fields `rangeFrame` reads, as painted beside `boxes`.
     ranges: std::rc::Rc<range_frame::Painted>,
+    /// Per-presentation-epoch cache of resolved `svg` hit scenes (`svg_hit.rs`).
+    svg_hit_cache: std::cell::RefCell<svg_hit::HitSceneCache>,
     pub(crate) dirty: bool,
     /// Unpresented picture damage left behind by a geometry-only or non-window
     /// paint; keeps `dirty()` true without forcing repeated `boxes()` walks.
@@ -406,6 +408,8 @@ pub struct Presenter<D: DataSource> {
     pub(crate) scheme: (Option<bool>, bool),
     /// The device's settings as its shell last told them (LLP 1115.001 D3.1).
     device: Option<Device>,
+    /// A refused device report waiting to be retried when sent again or when the window moves.
+    pending_device: Option<Device>,
     #[cfg(any(target_os = "android", test))]
     fine_pointer: device::FinePointer,
     text_scale: f32,
@@ -776,6 +780,7 @@ impl<D: DataSource> Presenter<D> {
             boxes_serial: 0,
             access_boxes_serial: 0,
             ranges: Default::default(),
+            svg_hit_cache: Default::default(),
             dirty: true,
             picture_dirty: false,
             image_paint_pending: false,
@@ -790,6 +795,7 @@ impl<D: DataSource> Presenter<D> {
             timer_observations: cfg!(target_os = "android").then_some((false, false, true)),
             scheme: (None, false),
             device: None,
+            pending_device: None,
             #[cfg(any(target_os = "android", test))]
             fine_pointer: Default::default(),
             text_scale: 1.0,

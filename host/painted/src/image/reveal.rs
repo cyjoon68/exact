@@ -8,8 +8,7 @@ use exact_kernel::{Kernel, NodeType, PropId, ViewId};
 use exact_raster::{
     Demand, PixelSize, Priority, RasterKey, RasterLease, Refusal, RequestId, RequestStatus,
     ViewKey, DELIVERY_CELLS, REVEAL_MAX_ENCODED_BYTES, REVEAL_MAX_OUTPUT_PIXELS,
-    REVEAL_MAX_PICTURES, REVEAL_MAX_SOURCE_PIXELS, REVEAL_WAIT_LIMIT_MS, SESSION_BYTES,
-    SUBSCRIPTIONS,
+    REVEAL_MAX_PICTURES, REVEAL_MAX_SOURCE_PIXELS, REVEAL_WAIT_LIMIT_MS, SUBSCRIPTIONS,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -186,6 +185,8 @@ enum WantOutcome {
         demand: Demand,
         full: PixelSize,
         part: bool,
+        budget: u64,
+        budget_limited: bool,
     },
     Missed {
         view_id: ViewId,
@@ -210,6 +211,7 @@ impl Images {
     pub(crate) fn frame_submitted(&mut self) {
         self.reveal.frame_submitted();
         self.parts_submitted();
+        self.returning_bitmaps.clear();
     }
 
     pub(crate) fn reveal_eligible(&self) -> bool {
@@ -336,33 +338,33 @@ impl Images {
         }
 
         // 5. Filter, enforce 16-picture & 2-MP output caps, and register reveal interests.
-        self.backend.set_reveal_wait_active(true);
-        let outcomes: Arc<Mutex<Vec<WantOutcome>>> = Arc::new(Mutex::new(Vec::new()));
-        let frame_output_pixels = Arc::new(AtomicU64::new(self.reveal.frame_output_pixels));
-        let mut barrier: Vec<BarrierEntry> = Vec::new();
-        let mut waited_count = 0usize;
-        let mut landed_count = 0usize;
-        let header_slots = Arc::new(Mutex::new(0usize));
-
+        //    Classify pictures before requesting any unread header so a picture sized by its
+        //    unread header neither steals one of the 16 reveal header places from waited pictures
+        //    nor counts toward the 16-picture waited cap, while a new view of an already-read
+        //    source keeps its walk place and lands its pixels (LLP 1145 D6).
+        let mut waited_pics: Vec<(VisiblePicture, Option<Arc<super::workers::SourceOwner>>)> =
+            Vec::with_capacity(sync_pics.len());
+        let mut deferred_natural: Vec<(VisiblePicture, Option<Arc<super::workers::SourceOwner>>)> =
+            Vec::new();
         for pic in &sync_pics {
             let Some(view) = self.views.get(&pic.id) else {
                 continue;
             };
-            let source_str = view.source.clone();
-            if source_str.is_empty() || is_symbol(&source_str) || view.errored {
+            let source_str = view.source.as_str();
+            if source_str.is_empty() || is_symbol(source_str) || view.errored {
                 continue;
             }
-            if source_str.len() > source_limit(&source_str) {
+            if source_str.len() > source_limit(source_str) {
                 self.reveal
                     .record_miss(pic.id, "ineligible source", &mut journal);
                 continue;
             }
-            if self.package.serves(&source_str) {
+            if self.package.serves(source_str) {
                 self.reveal
                     .record_miss(pic.id, "package picture", &mut journal);
                 continue;
             }
-            if file_icon(&source_str).is_some() {
+            if file_icon(source_str).is_some() {
                 self.reveal.record_miss(pic.id, "svg", &mut journal);
                 continue;
             }
@@ -371,20 +373,53 @@ impl Images {
                     .record_miss(pic.id, "no destination", &mut journal);
                 continue;
             }
-            if !self.is_on_device(view, &source_str) {
+            if !self.is_on_device(view, source_str) {
                 self.reveal
                     .record_miss(pic.id, "download in flight", &mut journal);
                 continue;
             }
+            let existing = view
+                .source_id
+                .clone()
+                .or_else(|| self.backend.existing_source(self.generation, source_str));
+            let ready = existing
+                .as_ref()
+                .is_some_and(|s| matches!(self.backend.prepared(s.id), Some(Prepared::Ready(_))));
+            if pic.depends_on_natural_size && !ready {
+                deferred_natural.push((*pic, existing));
+            } else {
+                waited_pics.push((*pic, existing));
+            }
+        }
+
+        self.backend.set_reveal_wait_active(true);
+        let outcomes: Arc<Mutex<Vec<WantOutcome>>> = Arc::new(Mutex::new(Vec::new()));
+        let frame_output_pixels = Arc::new(AtomicU64::new(self.reveal.frame_output_pixels));
+        let mut barrier: Vec<BarrierEntry> = Vec::new();
+        let mut waited_count = 0usize;
+        let mut landed_count = 0usize;
+        let header_slots = Arc::new(Mutex::new(0usize));
+
+        for (pic, existing) in waited_pics {
+            let Some((source_str, view_scale)) =
+                self.views.get(&pic.id).map(|v| (v.source.clone(), v.scale))
+            else {
+                continue;
+            };
             if self.reveal.frame_waited_pictures + waited_count >= REVEAL_MAX_PICTURES {
                 self.reveal
                     .record_miss(pic.id, "over 16 pictures", &mut journal);
                 continue;
             }
 
-            let view_scale = view.scale;
             let ord = order::pack(Priority::Visible, pic.rank);
-            let source_owner = if let Some(existing) = view.source_id.clone() {
+            let source_owner = if let Some(existing) = existing {
+                if let Some(v) = self.views.get_mut(&pic.id) {
+                    if v.source_id.is_none() {
+                        v.source_id = Some(existing.clone());
+                        v.refusal = None;
+                    }
+                }
                 let _ = self.backend.promote_reveal(&existing, None);
                 existing
             } else {
@@ -523,6 +558,57 @@ impl Images {
             }
         }
 
+        // Ask for unread natural-size headers on the ordinary queue so they neither consume
+        // reveal header places nor fall behind the 16-picture waited cap.
+        for (pic, existing) in deferred_natural {
+            let Some(source_str) = self.views.get(&pic.id).map(|v| v.source.clone()) else {
+                continue;
+            };
+            let ord = order::pack(Priority::Visible, pic.rank);
+            let owner = match existing {
+                Some(owner) => {
+                    if let Some(v) = self.views.get_mut(&pic.id) {
+                        if v.source_id.is_none() {
+                            v.source_id = Some(owner.clone());
+                            v.refusal = None;
+                        }
+                    }
+                    Some(owner)
+                }
+                None => match self.backend.source_ranked_with_reveal(
+                    self.generation,
+                    &source_str,
+                    &self.assets,
+                    false,
+                    ord,
+                    false,
+                ) {
+                    Ok(owner) => {
+                        if let Some(v) = self.views.get_mut(&pic.id) {
+                            v.source_id = Some(owner.clone());
+                            v.refusal = None;
+                        }
+                        Some(owner)
+                    }
+                    Err(Refusal::QueueFull) => None,
+                    Err(_) => {
+                        self.reveal
+                            .record_miss(pic.id, "header failed", &mut journal);
+                        continue;
+                    }
+                },
+            };
+            let reason = if owner
+                .as_ref()
+                .is_some_and(|s| matches!(self.backend.prepared(s.id), Some(Prepared::Failed(_))))
+            {
+                "header failed"
+            } else {
+                "depends on natural size"
+            };
+            self.reveal.record_miss(pic.id, reason, &mut journal);
+        }
+
         // 6. Sequence-checked monotonic wait until barrier empties or deadline expires.
         if !barrier.is_empty() {
             loop {
@@ -538,18 +624,22 @@ impl Images {
                             demand,
                             full,
                             part,
+                            budget,
+                            budget_limited,
                         } => {
+                            let device_scale = self.scale;
                             if let Some(view) = self.views.get_mut(&view_id) {
-                                view.request = Some((request, full));
-                                view.requested_demand = Some(demand);
-                                view.requested_for = view.desired;
-                                view.requested_box_pixels = view.box_pixels;
-                                view.requested_fit = view.object_fit;
-                                view.requested_rendering = view.rendering;
-                                view.requested_scale = view.scale;
-                                view.requested_device_scale = self.scale;
-                                view.part = part;
-                                view.refusal = None;
+                                let scale = view.scale;
+                                view.record_request(
+                                    request,
+                                    demand,
+                                    full,
+                                    scale,
+                                    device_scale,
+                                    part,
+                                    budget,
+                                    budget_limited,
+                                );
                             }
                             if let Some(entry) =
                                 barrier.iter_mut().find(|e| e.view_id == view_id && !e.done)
@@ -858,7 +948,7 @@ impl Images {
         }
     }
 
-    fn accept_ready_for_view(
+    pub(super) fn accept_ready_for_view(
         &mut self,
         id: ViewId,
         parts_released: &mut bool,
@@ -917,18 +1007,19 @@ impl Images {
             let scale = view.scale;
             let (asked, let_go) = self.request_cached_before_parts(demand);
             *parts_released |= let_go;
+            let device_scale = self.scale;
             if let Ok(req) = asked {
                 if let Some(v) = self.views.get_mut(&id) {
-                    v.request = Some((req, published.key.pixels));
-                    v.requested_demand = Some(demand);
-                    v.requested_for = v.desired;
-                    v.requested_box_pixels = v.box_pixels;
-                    v.requested_fit = v.object_fit;
-                    v.requested_rendering = v.rendering;
-                    v.requested_scale = scale;
-                    v.requested_device_scale = self.scale;
-                    v.part = false;
-                    v.refusal = None;
+                    v.record_request(
+                        req,
+                        demand,
+                        published.key.pixels,
+                        scale,
+                        device_scale,
+                        false,
+                        0,
+                        false,
+                    );
                 }
                 if let Some(lease) = self.backend.session.take_ready(req) {
                     if self.accept_lease(id, req, lease, reports) {
@@ -948,9 +1039,12 @@ impl Images {
         let Some(Prepared::Ready(header)) = self.backend.prepared(source_id) else {
             return;
         };
-        let Ok(decode) = plan_view(header, view, view.scale, SESSION_BYTES) else {
+        let budget = self.backend.session.budget();
+        let Ok(decode) = plan_view(header, view, view.scale, budget) else {
             return;
         };
+        let budget_limited =
+            super::sizing::is_budget_limited(header, view, view.scale, decode.full());
         let demand = Demand {
             view: view.key,
             key: RasterKey {
@@ -966,20 +1060,21 @@ impl Images {
             rank: view.rank,
         };
         let scale = view.scale;
+        let device_scale = self.scale;
         let (asked, let_go) = self.request_cached_before_parts(demand);
         *parts_released |= let_go;
         if let Ok(req) = asked {
             if let Some(v) = self.views.get_mut(&id) {
-                v.request = Some((req, decode.full()));
-                v.requested_demand = Some(demand);
-                v.requested_for = v.desired;
-                v.requested_box_pixels = v.box_pixels;
-                v.requested_fit = v.object_fit;
-                v.requested_rendering = v.rendering;
-                v.requested_scale = scale;
-                v.requested_device_scale = self.scale;
-                v.part = !decode.crop.whole();
-                v.refusal = None;
+                v.record_request(
+                    req,
+                    demand,
+                    decode.full(),
+                    scale,
+                    device_scale,
+                    !decode.crop.whole(),
+                    budget,
+                    budget_limited,
+                );
             }
             if let Some(lease) = self.backend.session.take_ready(req) {
                 if self.accept_lease(id, req, lease, reports) {
@@ -1040,7 +1135,8 @@ impl Images {
         let Some(view) = self.views.get(&id) else {
             return;
         };
-        let decode = match plan_view(header, view, scale, SESSION_BYTES) {
+        let budget = self.backend.session.budget();
+        let decode = match plan_view(header, view, scale, budget) {
             Ok(plan) => plan,
             Err(_) => {
                 self.reveal.record_miss(id, "budget", journal);
@@ -1057,7 +1153,9 @@ impl Images {
         let decode = held
             .filter(|p| *p != decode.pixels)
             .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
-            .filter(|p| p.peak_bytes() <= SESSION_BYTES)
+            .map(|p| p.for_budget(budget))
+            .filter(|p| p.storage() == decode.storage())
+            .filter(|p| p.peak_bytes() <= budget)
             .unwrap_or(decode);
         let cut = (held.is_none() && !view.resized && *PARTS)
             .then_some(view.fit)
@@ -1065,6 +1163,7 @@ impl Images {
             .and_then(|fit| crop::part(decode.natural(), decode.pixels, view.desired, fit))
             .and_then(|(x, y, pixels)| decode.part(x, y, pixels).ok());
         let decode = cut.unwrap_or(decode);
+        let budget_limited = super::sizing::is_budget_limited(header, view, scale, decode.full());
 
         let out_px = u64::from(decode.pixels.width) * u64::from(decode.pixels.height);
         if !reserve_output_pixels(frame_output_pixels, out_px) {
@@ -1123,17 +1222,18 @@ impl Images {
         *parts_released |= let_go;
         match asked {
             Ok(request) => {
+                let device_scale = self.scale;
                 if let Some(v) = self.views.get_mut(&id) {
-                    v.request = Some((request, decode.full()));
-                    v.requested_demand = Some(demand);
-                    v.requested_for = v.desired;
-                    v.requested_box_pixels = v.box_pixels;
-                    v.requested_fit = v.object_fit;
-                    v.requested_rendering = v.rendering;
-                    v.requested_scale = scale;
-                    v.requested_device_scale = self.scale;
-                    v.part = !decode.crop.whole();
-                    v.refusal = None;
+                    v.record_request(
+                        request,
+                        demand,
+                        decode.full(),
+                        scale,
+                        device_scale,
+                        !decode.crop.whole(),
+                        budget,
+                        budget_limited,
+                    );
                 }
                 *waited_count += 1;
                 match self.backend.session.status(request) {
@@ -1209,6 +1309,8 @@ impl Images {
                 height: 1,
             },
             false,
+            0u64,
+            false,
         )));
         let full_for_demand = full_out.clone();
         let outcomes_for_cb = outcomes;
@@ -1216,6 +1318,7 @@ impl Images {
             alive,
             reveal: true,
             demand: Box::new(move |backend, header| {
+                let budget = backend.session.budget();
                 let mut tmp_desired = desired;
                 if tmp_desired.0 <= 0.0 || tmp_desired.1 <= 0.0 {
                     tmp_desired = (
@@ -1223,33 +1326,20 @@ impl Images {
                         header.metadata.natural.height as f32,
                     );
                 }
-                let decode = if rendering != exact_kernel::ImageRendering::Auto {
-                    let nat = header.metadata.natural;
-                    png_decode::DecodePlan::new(header, (nat.width, nat.height))
-                        .ok()
-                        .filter(|p| p.peak_bytes() <= SESSION_BYTES)
-                        .map_or_else(
-                            || {
-                                super::sizing::plan(
-                                    header,
-                                    super::sizing::drawn_size(
-                                        header,
-                                        tmp_desired,
-                                        object_fit,
-                                        scale,
-                                    ),
-                                    SESSION_BYTES,
-                                )
-                            },
-                            Ok,
-                        )?
-                } else {
-                    super::sizing::plan(
-                        header,
-                        super::sizing::drawn_size(header, tmp_desired, object_fit, scale),
-                        SESSION_BYTES,
-                    )?
+                let drawn = super::sizing::drawn_size(header, tmp_desired, object_fit, scale);
+                let plan_for = |avail| {
+                    if rendering != exact_kernel::ImageRendering::Auto {
+                        let nat = header.metadata.natural;
+                        if let Ok(p) = png_decode::DecodePlan::new(header, (nat.width, nat.height))
+                        {
+                            if p.peak_bytes() <= avail {
+                                return Ok(p);
+                            }
+                        }
+                    }
+                    super::sizing::plan(header, drawn, avail)
                 };
+                let decode = plan_for(budget)?;
                 let held = super::sizing::covering(
                     &backend.session,
                     source_id,
@@ -1260,7 +1350,9 @@ impl Images {
                 let decode = held
                     .filter(|p| *p != decode.pixels)
                     .and_then(|p| png_decode::DecodePlan::new(header, (p.width, p.height)).ok())
-                    .filter(|p| p.peak_bytes() <= SESSION_BYTES)
+                    .map(|p| p.for_budget(budget))
+                    .filter(|p| p.storage() == decode.storage())
+                    .filter(|p| p.peak_bytes() <= budget)
                     .unwrap_or(decode);
                 let cut = (held.is_none() && !resized && *PARTS)
                     .then_some(fit)
@@ -1268,11 +1360,16 @@ impl Images {
                     .and_then(|f| crop::part(decode.natural(), decode.pixels, tmp_desired, f))
                     .and_then(|(x, y, pixels)| decode.part(x, y, pixels).ok());
                 let decode = cut.unwrap_or(decode);
+                let budget_limited = plan_for(u64::MAX).is_ok_and(|target| {
+                    let full = decode.full();
+                    full.width < target.pixels.width || full.height < target.pixels.height
+                });
                 let out_px = u64::from(decode.pixels.width) * u64::from(decode.pixels.height);
                 if !reserve_output_pixels(&frame_output_pixels, out_px) {
                     return Err(Refusal::TooLarge);
                 }
-                *full_for_demand.lock().unwrap() = (decode.full(), !decode.crop.whole());
+                *full_for_demand.lock().unwrap() =
+                    (decode.full(), !decode.crop.whole(), budget, budget_limited);
                 Ok((
                     Demand {
                         view: view_key,
@@ -1295,13 +1392,15 @@ impl Images {
                 let mut out = outcomes_for_cb.lock().unwrap();
                 match res {
                     Ok((request, demand)) => {
-                        let (full, part) = *full_out.lock().unwrap();
+                        let (full, part, budget, budget_limited) = *full_out.lock().unwrap();
                         out.push(WantOutcome::Submitted {
                             view_id: id,
                             request,
                             demand,
                             full,
                             part,
+                            budget,
+                            budget_limited,
                         });
                     }
                     Err(reason) => out.push(WantOutcome::Missed {

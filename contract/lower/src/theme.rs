@@ -22,14 +22,18 @@ pub(crate) mod scan;
 mod scheme;
 pub(crate) use scheme::one_scheme_tokens;
 mod whole;
-pub(crate) use whole::{whole_token_error, WholeLiterals};
+pub(crate) use whole::{
+    authored_literals_in, column_rule_width_missing_token, custom_prop_token_error,
+    reconcile_split_errors, shorthand_unknown_token, style_value_leaves,
+    vertical_align_missing_token, whole_token_errors_leaf, WholeLiterals,
+};
 
 use crate::{LowerError, Lowerer};
 use contract_syntax::{Attr, Component, Expr, File, Span};
 use exact_forma as forma;
 use exact_kernel::style::{roles, theme};
 use exact_kernel::{Color, ColorValue};
-pub(crate) use scan::{literal_leaves, words};
+pub(crate) use scan::literal_leaves;
 
 /// One resolved entry: the names it answers to and the colour text it
 /// stands for, which names no entry.
@@ -801,7 +805,23 @@ pub(crate) fn check_pins(text: &str, axes: &[(String, Vec<String>)]) -> Result<(
 /// such a token is the role's row spelling (`-exact-background`), which is
 /// bound too, as the build binds it. A design that does not fold binds
 /// every name as a colour.
-pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope {
+/// Active lint theme scope; restores the kernel theme table and thread-local
+/// Forma tables on drop.
+pub(crate) struct LintScope {
+    _theme: exact_kernel::style::theme::ThemeScope,
+    _kept: rows::Kept,
+}
+
+pub(crate) fn lint_scope(file: &File) -> LintScope {
+    let kept = rows::Kept::take();
+    let theme = lint_theme(file);
+    LintScope {
+        _theme: theme,
+        _kept: kept,
+    }
+}
+
+fn lint_theme(file: &File) -> exact_kernel::style::theme::ThemeScope {
     let mut params = crate::params::tokens(file);
     let unkinded = crate::params::declared(&params).1;
     let mut i = 0;
@@ -809,11 +829,13 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
         i += 1;
         !unkinded.contains(&(i - 1))
     });
-    let design = match (&file.theme, &file.design) {
+    let app_design = match (&file.theme, &file.design) {
         (Some(theme), _) => Some(inline_design(theme)),
         (None, Some(source)) => forma::parse(&source.text).ok(),
-        _ => (!params.is_empty()).then(forma::Design::default),
+        _ => None,
     };
+    whole::record_known(file, &params, app_design.as_ref());
+    let design = app_design.or_else(|| (!params.is_empty()).then(forma::Design::default));
     // Its packages' tokens too, which their views name (D11); what the
     // build refuses of them is the build's to say.
     let design = match (design, file.design.is_some() && file.theme.is_none()) {
@@ -884,7 +906,6 @@ pub(crate) fn lint_scope(file: &File) -> exact_kernel::style::theme::ThemeScope 
 /// tokens bound in this thread's style tables, restoring the previous tables
 /// when `f` returns.
 pub fn with_lint_scope<T>(file: &File, f: impl FnOnce() -> T) -> T {
-    let _kept = rows::Kept::take();
     let _scope = lint_scope(file);
     f()
 }
@@ -1240,29 +1261,20 @@ fn name_like(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
-/// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for a row's
-/// literal the kernel refused, while a theme is bound: a name no token has,
-/// in a colour row; a token's name in a row that takes no colour.
-pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerError) -> LowerError {
-    // The literal refused: the value, or the branch of `?:` or `match` at
-    // the refusal's span.
-    fn at(v: &Expr, span: Span) -> Option<(&str, Span)> {
-        match v {
-            Expr::Str(text, s) if *s == span => Some((text, *s)),
-            Expr::Ternary(_, yes, no, _) => at(yes, span).or_else(|| at(no, span)),
-            Expr::Match { some, none, .. } => at(some, span).or_else(|| at(none, span)),
-            Expr::Let { body, .. } => at(body, span),
-            _ => None,
-        }
-    }
-    let found = match &a.value {
-        Expr::Str(text, s) => Some((text.as_str(), *s)),
-        other => at(other, e.span),
-    };
-    let Some((text, span)) = found else {
-        return e;
-    };
-    let text = text.trim();
+/// `forma-unknown-token` and `forma-kind` (LLP 1121 D3) for one string leaf
+/// the kernel refused, while a theme is bound: a name no token has, in a
+/// colour row; a token's name in a row that takes no colour. Quotes
+/// `authored_text` when the leaf came from splitting a shorthand.
+pub(crate) fn token_error_leaf(
+    a: &Attr,
+    raw: &str,
+    span: Span,
+    authored_text: Option<&str>,
+    rows: &[exact_kernel::StyleId],
+    e: LowerError,
+) -> LowerError {
+    let text = raw.trim();
+    let quote = authored_text.unwrap_or(raw).trim();
     let name_like = name_like(text);
     // A word among others: a shadow's, a border's, a gradient's (stage 12 B3).
     if e.id == "lower-attr-value" && !name_like {
@@ -1284,7 +1296,7 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
         return LowerError {
             id: "forma-kind",
             message: format!(
-                "`{}=\"{text}\"`: `{text}` is the {} `{value}`, which `{}` does not take: {why}",
+                "`{}=\"{quote}\"`: `{text}` is the {} `{value}`, which `{}` does not take: {why}",
                 a.name,
                 kind.name(),
                 a.name
@@ -1297,11 +1309,17 @@ pub(crate) fn token_error(a: &Attr, rows: &[exact_kernel::StyleId], e: LowerErro
     let (id, message) = match (colour, named) {
         (true, false) => (
             "forma-unknown-token",
-            format!("`{}=\"{text}\"`: `{text}` is no token of this app's design, no role and no CSS colour", a.name),
+            format!(
+                "`{}=\"{quote}\"`: `{text}` is no token of this app's design, no role and no CSS colour",
+                a.name
+            ),
         ),
         (false, true) => (
             "forma-kind",
-            format!("`{}=\"{text}\"`: `{text}` is a colour token, and `{}` takes no colour", a.name, a.name),
+            format!(
+                "`{}=\"{quote}\"`: `{text}` is a colour token, and `{}` takes no colour",
+                a.name, a.name
+            ),
         ),
         _ => return e,
     };

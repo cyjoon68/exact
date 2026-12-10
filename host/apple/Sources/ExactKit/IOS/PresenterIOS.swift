@@ -119,6 +119,9 @@ package final class Presenter {
     var snapshotPlaces: [UInt32: SnapshotPlace] = [:]
     var pendingScrolls: Set<UInt32> = [], scrollFitOwed: Set<UInt32> = []; package var scrollAskCount: UInt64 = 0 // every ask of a scroller to move (`NodeView.lastScrollAsk`)
     var snapOwed: Set<UInt32> = [] // scrollers that may owe a re-snap (`settleOwedSnaps`)
+    /// The CSS `scrollLeft` of each scroller whose frame took a new size (`placeScrollFrame`), until the scroller's next fit
+    /// or the end of the next `flushScrollFits`, whichever comes first
+    var leftBeforeFrame: [UInt32: CGFloat] = [:]
     /// The batch's suppression triggers for scroll anchoring (`ScrollAnchoring.swift`).
     var anchorChanges = ScrollAnchoring.Changes()
     var materialNodes: Set<UInt32> = [], oneAxisClips: Set<ObjectIdentifier> = []
@@ -229,6 +232,9 @@ package final class Presenter {
     /// what a canvas painted through its surface captures every frame for
     /// (LLP 1014 D4 d), and what the keyboard reveals.
     weak package var editing: NodeView?
+    /// A hardware key drove the last input (Tab, arrows, or a non-chord key), not a touch:
+    /// an action's `focus()` rings its target as `:focus-visible` and macOS do.
+    package var focusByKeyboard = false
     #if os(iOS)
     /// The focus carried across a batch's move or UIKit's move of a tab (CarriedFocusIOS.swift).
     var carriedFocus: CarriedFocus?
@@ -451,6 +457,7 @@ package final class Presenter {
     /// `fields`: the next text field only, never wrapping (the keyboard's
     /// Next); false when there is none.
     @discardableResult func moveFocus(backward: Bool, fields: Bool = false) -> Bool {
+        focusByKeyboard = true
         navigation.finishBootOwner()
         guard let window = root.window else { return false }
         var top = window.rootViewController
@@ -582,6 +589,7 @@ package final class Presenter {
             session?.log("focus \"\(name)\" refused: UIKit did not accept first responder")
             return
         }
+        if focusByKeyboard, responder === target { target.keyboardFocused() }
         if selectText, responder.isFirstResponder { fieldSelections.selectAll(target) }
     }
 
@@ -688,7 +696,7 @@ package final class Presenter {
     package func controlValue(_ id: UInt32, _ value: String, input: Bool, change: Bool) { send(id) { [self] in onControlValue?(id, value, input, change) } }
     /// A select's options and the one it shows, read from the kernel.
     package var selectOptions: ((UInt32) -> SelectMenu)?
-    var buttonFace: ((UInt32) -> ButtonFace)?
+    var buttonFace: ((UInt32) -> ButtonFace)? { didSet { controls.facesChanged() } }
 
     /// An event a view reports: sent only while the presenter still has the
     /// view (the platform fires editing-ended as a destroyed field leaves the
@@ -1334,10 +1342,10 @@ package final class Presenter {
             let wasHere = child.superview === container
             let was = wasHere && i < current.count ? current[i...].firstIndex { $0 === child } : nil
             if wasHere {
-                container.insertSubview(child, at: i)
+                container.placeChildView(child, at: i, current: current)
                 if let was { current.remove(at: was); current.insert(child, at: i) } else { current = container.subviews }
             } else {
-                child.movingRoute(into: container) { container.insertSubview(child, at: i) }
+                child.movingRoute(into: container) { container.placeChildView(child, at: i, current: current) }
                 current.insert(child, at: i); regrid(child)
             }
         }
@@ -1435,8 +1443,9 @@ package final class Presenter {
     /// through captures again at the end of the batch — the canvas above it, and itself for its own `children` op.
     func touched(_ id: UInt32, children: Bool = false, textChanged: Bool = false, boxChanged: Bool = true) {
         // A filtered box draws again when it or anything in it changes, a flat leaf (a layer in a view above it) included.
-        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? flats.host(of: id) { boxFilters.touched(v) }
-        guard let start = views[id] else { return }
+        let exiting = leaving[id]?.view
+        if let boxFilters, !boxFilters.isEmpty, let v = views[id] ?? exiting ?? flats.host(of: id) { boxFilters.touched(v) }
+        guard let start = views[id] ?? exiting else { return }
         var paragraph: NodeView? = start
         while let node = paragraph, node.kind == "text" {
             if textChanged || children { node.invalidateText() }

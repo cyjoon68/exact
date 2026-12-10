@@ -12,7 +12,19 @@ export { canvasColor } from './said.js';
 export { syncThemeColor } from './theme-color.js';
 import { rt as Link } from './rt-link.js';
 import { revealRow } from './served-keys.js';
-export { resolveShortcuts, formatShortcut as x_formatShortcut } from "./navigation.js";
+import { resolveShortcuts, formatShortcut as x_formatShortcut } from './navigation.js';
+export { resolveShortcuts, x_formatShortcut };
+/** Resolve `aria-keyshortcuts` for the DOM; during server render, stash portable `Mod` chords on
+ * `data-exact-keyshortcuts` so `capture.js` resolves them for the reader's keyboard before the runtime loads. */
+export function shortcutProp(e, raw) {
+  const resolved = resolveShortcuts(raw);
+  if (globalThis.__exactRender && resolved == null && typeof raw === 'string' && /(?:^|[+\s\u0085])Mod(?=$|[+\s\u0085])/.test(raw)) {
+    e.setAttribute('data-exact-keyshortcuts', raw);
+  } else if (e.hasAttribute('data-exact-keyshortcuts')) {
+    e.removeAttribute('data-exact-keyshortcuts');
+  }
+  return resolved;
+}
 export { liveTime } from './live-time.js';
 import { liveById, installClipPrecedence } from './navigation.js';
 // synced animations (LLP 1055.002, emit.rs `clocks`)
@@ -716,9 +728,19 @@ export function deferForReplacement(f) {
  * tree untouched; then the tree updates, completion callbacks run, requests go out, commands run. With `presenceSnap`,
  * it plays no layout transition and ends those under way (presence-glue.js). */
 export function commit(f, what = 'commit', finished, presenceSnap = false) {
+  if (Restoring) {
+    say(`refused ${what}: cannot commit while restoring a refused commit`);
+    return false;
+  }
   if (Writes) {
+    if (Writes.error) return false;
     if (finished) Finishes.push(finished);
-    return withEvent(null, null, f);
+    try {
+      return withEvent(null, null, () => untracked(f));
+    } catch (e) {
+      Writes.error ??= e;
+      return false;
+    }
   }
   const quiet = !globalThis.__exactProduction && DEVELOPMENT_STORE ? Quiet : 0;
   if (!globalThis.__exactProduction && DEVELOPMENT_STORE && Quiet) Quiet = 0;
@@ -767,47 +789,75 @@ export function commit(f, what = 'commit', finished, presenceSnap = false) {
   Origin.as(cause, () => {
     try {
       if (globalThis.__exactCommitTraps !== false) Touched = touched;
-      const beforeLocale = LocaleCommit?.();
+      let beforeLocale = LocaleCommit?.();
       try {
         untracked(f);
       } finally {
         setEvents(null, null);
       }
-      step = 'landing its writes and sends';
+      if (Writes.error) throw Writes.error;
       tick();
-      for (const [n, v] of Writes) {
-        if (n.t && !conforms(v, n.t))
-          throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
-        if (n.name && long(v)) throw tooLong(n.name);
-        undo.push([n, n.v, n.initializer]);
-        if (n.initializer) n.initializer = undefined;
-        write(n, v);
-        if (n.m && !n.landing) n.m.forget(undo);
-      }
-      LocaleCommit?.(beforeLocale);
-      for (const [m, source, args, own] of Sends) m.send(source, args, undo, own);
-      // an assignment beside a send wins
-      for (const [n] of Writes) if (n.m && !n.landing && Sends.some(x => x[0] === n.m)) n.m.forget(undo);
-      for (const [r, reasking] of Refresh) r.force(undo, reasking);
-      // runner/src/runner/router.rs `change`
-      if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
-      step = 'settling its derives and resources';
-      settle();
-      // A store write re-asks only resources whose read secrets changed, until quiet.
-      for (let k = 0; Store.dirty && k < 4; k++) {
-        const changed = Store.changed;
-        Store.changed = new Set();
-        Store.dirty = false;
-        for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
+      // A synchronous event dispatched while preparing a branch (PrepareTasks, Tabs.prepare) joins this commit; land
+      // what it appends before arming tasks and sequences, bounded so a cycle refuses cleanly.
+      let wi = 0, si = 0, ri = 0;
+      for (let pass = 0; ; pass++) {
+        step = 'landing its writes and sends';
+        const wStart = wi, sStart = si;
+        for (; wi < Writes.length; wi++) {
+          const [n, v] = Writes[wi];
+          if (n.t && !conforms(v, n.t))
+            throw new Refusal(`a write does not conform to its slot's type: ${JSON.stringify(v)}`);
+          if (n.name && long(v)) throw tooLong(n.name);
+          undo.push([n, n.v, n.initializer]);
+          if (n.initializer) n.initializer = undefined;
+          write(n, v);
+          if (n.m && !n.landing) n.m.forget(undo);
+        }
+        LocaleCommit?.(beforeLocale);
+        beforeLocale = LocaleCommit?.();
+        for (; si < Sends.length; si++) {
+          const [m, source, args, own] = Sends[si];
+          m.send(source, args, undo, own);
+        }
+        // an assignment beside a send wins
+        for (let i = wStart; i < wi; i++) {
+          const [n] = Writes[i];
+          if (n.m && !n.landing)
+            for (let j = sStart; j < si; j++)
+              if (Sends[j][0] === n.m) { n.m.forget(undo); break; }
+        }
+        for (; ri < Refresh.length; ri++) {
+          const [r, reasking] = Refresh[ri];
+          r.force(undo, reasking);
+        }
+        // runner/src/runner/router.rs `change`
+        if (RouterValid && !RouterValid()) throw new Refusal('invalid router value');
+        step = 'settling its derives and resources';
         settle();
+        if (Writes.error) throw Writes.error;
+        // A store write re-asks only resources whose read secrets changed, until quiet.
+        for (let k = 0; Store.dirty && k < 4; k++) {
+          const changed = Store.changed;
+          Store.changed = new Set();
+          Store.dirty = false;
+          for (const r of Resources) if (Store.isStale?.(r, changed)) r.revise(undo);
+          settle();
+          if (Writes.error) throw Writes.error;
+        }
+        Store.dirty = false;
+        Store.changed.clear();
+        // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
+        step = 'arming its tasks and sequences';
+        Tabs.prepare?.();
+        if (Writes.error) throw Writes.error;
+        if (Writes.length === wi && Sends.length === si && Refresh.length === ri) {
+          Sched?.gates();
+          sound = Sounds.gate?.();
+          if (Writes.error) throw Writes.error;
+          if (Writes.length === wi && Sends.length === si && Refresh.length === ri) break;
+        }
+        if (pass >= 16) throw new Refusal('nested commits did not settle');
       }
-      Store.dirty = false;
-      Store.changed.clear();
-      // gated tasks and sequences over the settled state, inside the rollback (LLP 1092 D8, LLP 1125 D2)
-      step = 'arming its tasks and sequences';
-      Tabs.prepare?.();
-      Sched?.gates();
-      sound = Sounds.gate?.();
       if (globalThis.__exactCommitTraps !== false) Touched = null;
     } catch (e) {
       if (globalThis.__exactCommitTraps !== false) Touched = null;
@@ -1197,42 +1247,47 @@ export function namedActions(table) {
   let i = 0;
   return (fn, types, skip, labels) => act(fn, types, skip, labels, names[i++]);
 }
+const LISTS = true, SCROLL_COMMANDS = true, FULLSCREEN_COMMAND = true;
 /** The host commands, by name; a loaded piece adds its own (list.js `scrollIntoView`). */
 export const Hosts = {
-  // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
-  requestFullscreen: id => {
-    if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
-    const root = globalThis.document?.documentElement;
-    if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
-    if (document.fullscreenElement === root) return;
-    try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
-    catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
-  },
-  scrollIntoView: (id, block, inline, behavior, ...row) => {
-    if (row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
-    const e = liveById(id);
-    if (e) {
-      if (Reporting.trackingScroll) {
-        for (let p = e; p; p = p.parentElement) markOwnScroll(p);
-        markOwnScroll(globalThis.document?.scrollingElement);
+  ...(FULLSCREEN_COMMAND && {
+    // media.js's where a plan has media; bare `requestFullscreen()` asks for document full screen (LLP 1069.010).
+    requestFullscreen: id => {
+      if (id !== undefined) return Media ? Media.requestFullscreen(id) : say(`requestFullscreen: refused: no video with id "${id}"`);
+      const root = globalThis.document?.documentElement;
+      if (!root?.requestFullscreen) return say('requestFullscreen refused: fullscreen API is unavailable');
+      if (document.fullscreenElement === root) return;
+      try { root.requestFullscreen()?.catch?.(e => say(`requestFullscreen refused: ${e?.name ?? e}`)); }
+      catch (e) { say(`requestFullscreen refused: ${e?.name ?? e}`); }
+    },
+  }),
+  ...(SCROLL_COMMANDS && {
+    scrollIntoView: (id, block, inline, behavior, ...row) => {
+      if (LISTS && row.length === 3) return revealRow(Link.revealRows, poison, id, block, inline, behavior, ...row);
+      const e = liveById(id);
+      if (e) {
+        if (Reporting.trackingScroll) {
+          for (let p = e; p; p = p.parentElement) markOwnScroll(p);
+          markOwnScroll(globalThis.document?.scrollingElement);
+        }
+        e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
       }
-      e.scrollIntoView({ block: block ?? 'start', inline: inline ?? 'nearest', behavior: behavior ?? 'auto' });
-    }
-    else say(`scrollIntoView "${id}" refused: no live node with that id`);
-  },
-  // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
-  scrollBy: (id, x, y) => {
-    if (y === undefined) {
-      if (Reporting.trackingScroll) markOwnScroll(globalThis.document?.scrollingElement ?? globalThis);
-      return globalThis.scrollBy?.(id, x);
-    }
-    const e = liveById(id);
-    if (e) {
-      markOwnScroll(e);
-      e.scrollBy(x, y);
-    }
-    else say(`scrollBy "${id}" refused: no live node with that id`);
-  },
+      else say(`scrollIntoView "${id}" refused: no live node with that id`);
+    },
+    // LLP 1101.004 R3, LLP 1010: document viewport (x, y) or named scroll container (id, x, y).
+    scrollBy: (id, x, y) => {
+      if (y === undefined) {
+        if (Reporting.trackingScroll) markOwnScroll(globalThis.document?.scrollingElement ?? globalThis);
+        return globalThis.scrollBy?.(id, x);
+      }
+      const e = liveById(id);
+      if (e) {
+        markOwnScroll(e);
+        e.scrollBy(x, y);
+      }
+      else say(`scrollBy "${id}" refused: no live node with that id`);
+    },
+  }),
 };
 // commands.js's, each by name as the compiled plan imported it for an action that names it (emit.rs, LLP 1047.002 D1):
 // a factory over the journal and whether the agent drives the page; one no action names is never linked
@@ -1311,9 +1366,11 @@ export const data = {
  * "exact.<kind>.@<digest>/<name>", its app's own on the origin the dev server's apps share (LLP 1116.004 D8).
  * The durable store's kind is "secret" (LLP 1018). */
 export const Kept = kind => `exact.${kind}.${DEVELOPMENT_STORE ? `@${DEVELOPMENT_STORE}/` : ''}`;
-// Release builds bind the same prefix for persisted slots, the kept scheme, and the kept locale.
+// Release builds bind the same prefixes for persisted state, kept scheme, kept locale, and kept secrets.
 const RELEASE_STATE = null;
+const RELEASE_SECRET = null;
 export const statePrefix = () => RELEASE_STATE ?? Kept("state");
+export const secretPrefix = () => RELEASE_SECRET ?? Kept("secret");
 export const Store = {
   map: new Map(),
   writes: [],

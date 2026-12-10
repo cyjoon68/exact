@@ -169,8 +169,8 @@ pub use runner::{
     DataSourceWrapper, DeviceLinks, DragDataItem, DrawReply, DrawRequest, Drawn, DropEffect,
     DropEvent, DueMode, Event, FaultSnapshot, FieldSelection, FormatLink, Geometry, GeometryLink,
     Hold, HoldAnswer, InFlight, InputCommit, InputDetails, Interrupt, Intersection, KeyModifiers,
-    KeyboardEvent, Limits, ListTextPolicy, ListTextPosition, Measured, MouseEvent, Native,
-    NativeCall, NativeHandler, NaturalSize, Overlaid, OwnedLaunch, Picked, PickerLinks,
+    KeyboardEvent, LaunchedEntry, Limits, ListTextPolicy, ListTextPosition, Measured, MouseEvent,
+    Native, NativeCall, NativeHandler, NaturalSize, Overlaid, OwnedLaunch, Picked, PickerLinks,
     PickerRequest, PointerEvent, PreloadWake, ReadyReply, RenderHttpPolicy, RenderWeb, Report,
     Reporter, ResizeRect, ResourceChange, RouteInspector, RouterChange, RouterLink, Routing,
     Runner, RunnerError, RunnerLinks, ScrollEvent, SelectionDirection, SnapshotModule,
@@ -195,7 +195,8 @@ pub mod forma {
 }
 pub use secrets::{SecretLease, SecretWait, SharedSecrets};
 pub use store::{
-    CallFacts, Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet, StoreWrite,
+    CallFacts, ParsedGrants, Socket, SocketCall, Store, StoreChange, StoreError, StoreReadSet,
+    StoreWrite,
 };
 pub use uses::{svg_filters, svg_islands, uses, Capability, Uses};
 pub use viewport::{

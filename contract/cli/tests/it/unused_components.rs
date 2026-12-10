@@ -251,3 +251,212 @@ fn unused_component_set_numbers_refuse_non_numeric_literal_leaves() {
     )
     .expect("one-sidedness for unused CSS theme expressions and unrelated lower-attr-type");
 }
+
+#[test]
+fn unused_component_and_companion_lint_report_missing_length_tokens() {
+    let dir = std::env::temp_dir().join(format!(
+        "exact2-unused-missing-tokens-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let design = "forma t\n\ntheme\n  brand = #112233\n  space.row: length = 12px\n";
+    let write_app = |sub: &str, with_design: bool, contract_src: &str| {
+        let root = dir.join(sub);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        if with_design {
+            std::fs::write(root.join("app.forma"), design).unwrap();
+        }
+        let path = root.join("app.contract");
+        std::fs::write(&path, contract_src).unwrap();
+        path
+    };
+
+    // Valid math over a declared length token and colour synthetic expressions in an unused component still build.
+    let valid_unused = r#"component App
+  view
+    text "Hi"
+
+component Unused
+  view
+    column
+      view width="calc(space.row + 4px)"
+      view columns="space.row"
+      view background-color="color-mix(in srgb, brand 50%, black)"
+"#;
+    let valid_path = write_app("valid-unused", true, valid_unused);
+    contract::compile_path(&valid_path).expect("valid unused token math compiles");
+
+    // Unused component: missing whole length, columns, custom prop, and calc with a missing token are all refused.
+    let bad_unused = r#"component App
+  view
+    text "Hi"
+
+component Unused
+  view
+    column
+      view width="space.missing"
+      view columns="space.missing"
+      view width="calc(space.row + space.missing)"
+      view --gutter="space.missing"
+"#;
+    for &(mode, with_design) in &[("with-design", true), ("no-design", false)] {
+        let path = write_app(&format!("bad-unused-{mode}"), with_design, bad_unused);
+        let errors = contract::compile_path_all(&path, false)
+            .err()
+            .expect("refused");
+        let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "forma-unknown-token",
+                "forma-unknown-token",
+                "forma-unknown-token",
+                "forma-unknown-token",
+            ],
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[0].span.line, errors[0].span.col),
+            (8, 18),
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[1].span.line, errors[1].span.col),
+            (9, 20),
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[2].span.line, errors[2].span.col),
+            (10, 18),
+            "{mode}: {errors:#?}"
+        );
+        assert_eq!(
+            (errors[3].span.line, errors[3].span.col),
+            (11, 21),
+            "{mode}: {errors:#?}"
+        );
+    }
+
+    // Companion lint (beside an independent type error) reports the same missing tokens.
+    let with_type_err = r#"component App
+  state bad = 1 + "x"
+  view
+    column
+      view width="space.missing"
+      view columns="space.missing"
+      view width="calc(space.row + space.missing)"
+      view --gutter="space.missing"
+"#;
+    let path = write_app("companion-lint", true, with_type_err);
+    let errors = contract::compile_path_all(&path, false)
+        .err()
+        .expect("refused");
+    let ids: Vec<&str> = errors.iter().map(|e| e.id.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "type-operand",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
+            "forma-unknown-token",
+        ],
+        "{errors:#?}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unused_component_literal_prop_words_are_refused() {
+    for (label, element, expect_id) in [
+        ("wakelock", "box wakelock=\"bogus\"", "lower-attr-value"),
+        (
+            "wakelock-template",
+            "box wakelock=`bogus`",
+            "lower-attr-value",
+        ),
+        (
+            "decoding",
+            "image \"/a.png\" decoding=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("popover", "box popover=\"bogus\"", "lower-attr-value"),
+        (
+            "popover-template",
+            "box popover=`bogus`",
+            "lower-attr-value",
+        ),
+        (
+            "popover-ternary",
+            "box popover=(ok ? \"bogus\" : \"auto\")",
+            "lower-attr-value",
+        ),
+        (
+            "popover-some",
+            "box popover=some(\"bogus\")",
+            "lower-attr-value",
+        ),
+        (
+            "orientationlock",
+            "box orientationlock=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("menuOrder", "box menuOrder=\"bogus\"", "lower-attr-value"),
+        (
+            "navigationBar",
+            "box navigationBar=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "navigationDetent",
+            "box navigationDetent=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "navigationSplit",
+            "box navigationSplit=\"bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "target",
+            "link href=\"/x\" target=\"_bogus\"",
+            "lower-attr-value",
+        ),
+        (
+            "preload",
+            "video \"/a.mp4\" preload=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("aria-live", "box aria-live=\"bogus\"", "lower-attr-value"),
+        (
+            "backgroundMaterial",
+            "box backgroundMaterial=\"bogus\"",
+            "lower-attr-value",
+        ),
+        ("glassGroup", "box glassGroup=\"bogus\"", "lower-attr-value"),
+        ("role", "box role=\"bogus\"", "lower-unknown-role"),
+    ] {
+        let unused_src = format!(
+            "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  state ok = true\n  view\n    {element}\n"
+        );
+        let e = contract::compile(&unused_src).expect_err(label);
+        assert_eq!(e.id, expect_id, "{label}: {e}");
+        assert_eq!(e.span.line, 7, "{label}: {e}");
+    }
+
+    // Valid literal words, dynamic prop expressions, and ARIA bool words still build cleanly.
+    contract::compile(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  props\n    w: string\n    d: string\n    p: string\n    ok: bool\n  view\n    column\n      box wakelock=\"screen\" popover=\"hint\" aria-live=\"polite\" aria-checked=true glassGroup=\"auto\"\n      image \"/a.png\" decoding=\"sync\"\n      box wakelock=w popover=(ok ? p : \"auto\")\n      image \"/b.png\" decoding=d\n",
+    )
+    .expect("valid unused prop values build");
+
+    // Filtered-out diagnostics never crowd out an unused component's prop word refusal behind MAX_REFUSALS.
+    let noise: String = (0..25).map(|i| format!("      box bogus{i}=1\n")).collect();
+    let crowded = contract::compile(&format!(
+        "component App\n  view\n    text \"Hi\"\ncomponent Unused\n  view\n    column\n{noise}      box wakelock=\"bogus\"\n"
+    ))
+    .expect_err("crowded unused component");
+    assert_eq!(crowded.id, "lower-attr-value", "{crowded}");
+}

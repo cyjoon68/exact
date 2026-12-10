@@ -476,7 +476,9 @@ extension SearchLevelsIOSTests {
         try fixture.openQuery("Fuji")
         wait(for: [shown], timeout: 15)
         fixture.settle("the keys and the results are in place")
+        let hidden = expectation(forNotification: UIResponder.keyboardDidHideNotification, object: nil)
         fixture.search.controller.isActive = false
+        wait(for: [hidden], timeout: 15)
         fixture.settle("the search closes with its query kept")
         XCTAssertEqual(try fixture.value(), "Fuji", "the query stays. \(fixture.searchFacts)")
         let collection = try XCTUnwrap(try fixture.node("books").scrollView as? UICollectionView, "the route's list is a grouped list")
@@ -1068,6 +1070,19 @@ extension SearchLevelsIOSTests {
         exactView.fit(layoutOwner: false)
         XCTAssertNotNil(KeyboardSampleIOS.existing(in: window),
                         "keyboard-only fit with active search and exposed primary must install KeyboardSampleIOS")
+    }
+    /// Detail-placed search results' grouped layout is made with the insets reference their list's card shadows use, so
+    /// the shadows' first cast, after the list's first layout in the detail column, does not lay it out again.
+    func testDetailPlacedSearchResultsLayoutIsNotInvalidatedByItsFirstCardShadows() throws {
+        guard UIApplication.shared.connectedScenes.first is UIWindowScene else { throw missing("scene", "UIKit presents search in a window scene") }
+        let fixture = try boot(regular: true, detailSearch: true)
+        let layout = try XCTUnwrap((try fixture.node("results-list").scrollView as? UICollectionView)?.collectionViewLayout as? GroupedLayout)
+        let before = layout.testWholeInvalidations
+        try fixture.openQuery("Fuji")
+        XCTAssertTrue(try XCTUnwrap(fixture.search.results).visible, fixture.searchFacts)
+        // A layout made with UIKit's default reference (`.safeArea`) is switched to `.automatic` by the first
+        // `castCardShadows()`, a fourth whole invalidation
+        XCTAssertLessThanOrEqual(layout.testWholeInvalidations - before, 3, "the query invalidates the results' layout whole at most three times")
     }
 }
 

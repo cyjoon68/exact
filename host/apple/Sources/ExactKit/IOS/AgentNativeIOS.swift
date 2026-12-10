@@ -913,10 +913,15 @@ extension Presenter {
                         if n.window != nil {
                             report.hiddenCompared += 1
                             let hider = inspectionHider(n)
+                            let displayNone = kernel.frames[n.id]?.displayNone ?? (n.style["display"]?.string == "none")
                             if n.isHidden {
-                                if let hider { report.claim(hider) } else { report.add("hidden", ["id": Int(n.id), "native": ["hidden": true], "expected": ["hidden": false]]) }
+                                if let hider { report.claim(hider) }
+                                else if displayNone { report.claim("display") }
+                                else { report.add("hidden", ["id": Int(n.id), "native": ["hidden": true], "expected": ["hidden": false]]) }
                             } else if n.placementHidden {
                                 report.add("hidden", ["id": Int(n.id), "native": ["hidden": false], "expected": ["hidden": true], "hider": "placement"])
+                            } else if displayNone {
+                                report.add("hidden", ["id": Int(n.id), "native": ["hidden": false], "expected": ["hidden": true], "hider": "display"])
                             }
                         }
                         stack.append((n, n))
@@ -1001,10 +1006,11 @@ extension Presenter {
             if f.transformed || !CATransform3DIsIdentity(v.layer.transform) { report.skip("transformed"); continue }
             if geometryAnimating(v.layer) { report.skip("animating"); continue }
             let sv = v.superview
-            var sizeOnly = false
+            var sizeOnly = false, parentShift = CGPoint.zero
             if let parent = f.parent {
                 guard let pv = views[parent] else { report.skip("reparented"); continue }
                 if sv === pv {
+                    parentShift = pv.laidOutOrigin
                 } else if sv === pv.scroll?.content || sv === pv.overlay {
                     sizeOnly = true
                 } else if let sv, [pv.clipBox, pv.materialView?.contentView, pv.glassGroupView?.contentView, pv.glassSlot?.contentView].contains(where: { $0 === sv }) {
@@ -1013,8 +1019,9 @@ extension Presenter {
                 // A collection row's origin is the list's (LLP 1080.001 §5).
                 if collections.owns(parent) { sizeOnly = true }
             } else if sv !== root { report.skip("reparented"); continue }
-            // A box is compared where it is placed, less what reach draws past it (LLP 1123 D13)
-            report.compare(id, kernel: f.rect, native: v.placedFrame, sizeOnly: sizeOnly)
+            // A box is compared where it is placed in its parent's laid-out box, less what reach or cover draws past either (LLP 1123 D13)
+            let native = parentShift == .zero ? v.placedFrame : v.placedFrame.offsetBy(dx: -parentShift.x, dy: -parentShift.y)
+            report.compare(id, kernel: f.rect, native: native, sizeOnly: sizeOnly)
         }
     }
 }
